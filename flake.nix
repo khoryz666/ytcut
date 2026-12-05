@@ -9,7 +9,7 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "ytcut";
-          version = "0.4.3";
+          version = "0.4.4";
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
             filter = path: type:
