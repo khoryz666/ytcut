@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
-  <rect width="64" height="64" rx="15" fill="#0f1019"/>
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#2b3048" stroke-width="1.5"/>
-  <g stroke="#7aa2f7" stroke-width="3.6" stroke-linecap="round" fill="none">
-    <path d="M19 17 L45 45"/>
-    <path d="M45 17 L19 45"/>
-  </g>
-  <circle cx="19" cy="45" r="5.4" fill="#0f1019" stroke="#7aa2f7" stroke-width="3.6"/>
-  <circle cx="45" cy="45" r="5.4" fill="#0f1019" stroke="#7aa2f7" stroke-width="3.6"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ytcut"><rect width="64" height="64" rx="14" fill="#231a17"/><g transform="translate(5.2 5.4) scale(.83)"><polygon points="13.00,5.00 36.42,19.05 13.00,42.46" fill="#efe6da"/><polygon points="40.83,21.70 58.00,32.00 13.00,59.00 13.00,49.54" fill="#8fb8de"/></g></svg>

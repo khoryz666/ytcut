@@ -1,6 +1,6 @@
 # ytcut
 
-[Website](https://khoryz666.github.io/ytcut/) · [中文文档](https://khoryz666.github.io/ytcut/zh/)
+[Website](https://khoryz666.github.io/ytcut/)
 
 Download songs from YouTube as audio, keep the part you like, and play them from your terminal.
 

@@ -1,0 +1,30 @@
+
+   ytcut                                                                                142 songs
+
+   Paper Lanterns                                       Odd Harbour                          4:03
+   Station After Rain                                   Mira Lindqvist                       3:43
+ ▍ Low Tide Radio                                       Marrow & Pine                        3:32
+   Every Window Lit                                     Sable Court                          4:18
+   Rain on a Tin Roof                                                                       58:10
+   Kopi and Static                                      Night Bus 101                        2:57
+   Glasshouse                                           Ilse Maren                           5:26
+   Last Ferry Out                                       Southbound Radio                     4:09
+   The Long Way to the Ferry Terminal, Live at the Ol…  Odd Harbour                          7:44
+   Second Sleep                                         Havel Duo                            3:08
+
+
+   Settings
+
+   Music folder         ~/Music
+                        Songs are read from here and saved here.
+
+   YouTube sign-in      Off
+                        Only for videos that ask for it. Uses a browser you choose.
+
+   Volume               70%
+                        Also - and + while playing.
+
+
+
+   ↑ ↓ move    Enter change    Esc close
+
