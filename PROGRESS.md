@@ -330,3 +330,7 @@ Could not test here: a clean Debian container (its package mirrors are not reach
 - Not run here: `nixpkgs-review` (it needs a full nixpkgs checkout and builds every package that changes) and the update script against an older version (GitHub's source archives cannot be downloaded from this machine). Both are steps in HANDOVER.md.
 
 **You check:** read `nix/nixpkgs/README.md` and explain each line of `package.nix` without it.
+
+## Final checks — done
+
+From a clean clone, every check in AGENTS.md passes, and so do the demo's checks, the website build and its Playwright tests (14 passed, 2 skipped on purpose). `nix flake check` first failed: the README test from Task 11 reads README.md, which the flake's source filter left out. The filter now includes README.md, and `nix flake check` passes (138 tests). Not tested here, and listed in HANDOVER.md: a clean Debian container, YouTube downloads, real sound over ssh, macOS, Windows and Arm.
