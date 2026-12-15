@@ -1,1112 +1,774 @@
-//! ratatui + crossterm TUI interface for ytcut.
+//! Drawing. `render` reads the state and changes nothing.
 
-use std::io;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+mod drawer;
+pub mod theme;
+pub mod wave;
 
-use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::Frame;
 
-use crate::config::Config;
-use crate::downloads::{self, Job, StartOptions, Status};
-use crate::library::{self, Song};
-use crate::player::{ControlOutcome, Player};
-use crate::tools::Tools;
+use crate::app::{App, JobState, Overlay};
+use crate::keys::{self, Group};
+use crate::queue::Repeat;
+use crate::text::{self, fit, width};
+use theme::*;
 
-mod palette;
-mod render;
-mod text;
-mod theme;
-mod widgets;
-
-use palette::matching_commands;
-use text::shlex_split;
+/// Left and right margin, in cells.
+pub const MARGIN: u16 = 3;
+/// From this width, the next songs appear beside the list.
+pub const SIDE_MIN_WIDTH: u16 = 110;
+/// Below this width the list has no artist column.
+pub const ARTIST_MIN_WIDTH: u16 = 72;
+const M: u16 = MARGIN;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Focus {
-    Library,
-    Playlist,
-    Add,
-    Command,
-    Settings,
-    Help,
-    Prompt,
+pub struct ListArea {
+    pub y: u16,
+    pub rows: u16,
+    /// The list's share of the window width.
+    pub width: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AddField {
-    Url,
-    Name,
-    Start,
-    End,
+pub struct PlayerArea {
+    pub y: u16,
+    pub wave_y: u16,
+    pub wave_rows: u16,
+    pub time_y: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SettingsRow {
-    Dir,
-    Browser,
-    Autoupdate,
-    Volume,
+pub struct Layout {
+    /// Too small to use: one line asks for a larger window.
+    pub tiny: bool,
+    pub header: bool,
+    pub list: Option<ListArea>,
+    /// Where the next songs start, when they are shown beside the list.
+    pub side: Option<u16>,
+    pub jobs_y: u16,
+    pub jobs: u16,
+    pub player: Option<PlayerArea>,
+    /// First row and height of the drawer.
+    pub drawer: Option<(u16, u16)>,
+    pub hints_y: Option<u16>,
 }
 
-impl SettingsRow {
-    fn next(self) -> Self {
-        match self {
-            SettingsRow::Dir => SettingsRow::Browser,
-            SettingsRow::Browser => SettingsRow::Autoupdate,
-            SettingsRow::Autoupdate => SettingsRow::Volume,
-            SettingsRow::Volume => SettingsRow::Dir,
+/// Height of the drawer for an overlay, in a window `h` rows tall.
+fn drawer_height(overlay: &Overlay, h: u16) -> u16 {
+    let big = h >= 24;
+    match overlay {
+        Overlay::None | Overlay::Keys { .. } => 0,
+        Overlay::Search => 3,
+        Overlay::Rename { .. } | Overlay::Delete { .. } | Overlay::QuitWhileDownloading => 5,
+        Overlay::Add(_) => {
+            if big {
+                16
+            } else {
+                12
+            }
+        }
+        Overlay::Settings(_) => {
+            if big {
+                16
+            } else {
+                9
+            }
         }
     }
-    fn prev(self) -> Self {
-        match self {
-            SettingsRow::Dir => SettingsRow::Volume,
-            SettingsRow::Browser => SettingsRow::Dir,
-            SettingsRow::Autoupdate => SettingsRow::Browser,
-            SettingsRow::Volume => SettingsRow::Autoupdate,
-        }
+    .min(h)
+}
+
+/// Where everything goes. `update` uses it too, for paging and the mouse.
+pub fn layout(app: &App) -> Layout {
+    let (w, h) = (app.width, app.height);
+    let mut l = Layout {
+        tiny: w < 40 || h < 10,
+        header: h >= 13,
+        list: None,
+        side: None,
+        jobs_y: 0,
+        jobs: 0,
+        player: None,
+        drawer: None,
+        hints_y: None,
+    };
+    if l.tiny || matches!(app.overlay, Overlay::Keys { .. }) {
+        return l;
     }
-}
-
-#[derive(Clone, Debug)]
-struct SettingsState {
-    selected: SettingsRow,
-    editing_dir: bool,
-    dir_buf: String,
-}
-
-impl Default for SettingsState {
-    fn default() -> Self {
-        Self {
-            selected: SettingsRow::Dir,
-            editing_dir: false,
-            dir_buf: String::new(),
-        }
+    let dh = drawer_height(&app.overlay, h);
+    let covers_player = dh >= 9;
+    if dh > 0 {
+        l.drawer = Some((h - dh, dh));
+    } else if h >= 16 {
+        l.hints_y = Some(h - 2);
     }
-}
-
-#[derive(Clone, Debug)]
-enum PromptType {
-    Delete(String),
-}
-
-/// The status line for a failed download.
-fn failure_message(error: &str) -> String {
-    if error.contains("Sign in") {
-        "YouTube asks you to sign in. Press o to open YouTube, sign in, then try again.".into()
+    let bottom = if dh > 0 {
+        dh + 1
+    } else if l.hints_y.is_some() {
+        3
     } else {
-        format!("Download failed: {error}")
+        1
+    };
+    let list_y = if l.header { 3 } else { 1 };
+    let mut list_end = h.saturating_sub(bottom);
+    if !covers_player && app.current().is_some() || !covers_player && app.no_device.is_some() {
+        let wave_rows = if h >= 24 { 3 } else { 1 };
+        let y = h.saturating_sub(bottom + wave_rows + 2);
+        l.player = Some(PlayerArea {
+            y,
+            wave_y: y + 1,
+            wave_rows,
+            time_y: y + 1 + wave_rows,
+        });
+        list_end = y.saturating_sub(if h >= 24 { 2 } else { 1 });
+    }
+    if !covers_player && !app.jobs.is_empty() {
+        let jobs = (app.jobs.len() as u16).min(3);
+        let base = l.player.map_or(h.saturating_sub(bottom), |p| p.y);
+        l.jobs = jobs;
+        l.jobs_y = base.saturating_sub(1 + jobs);
+        list_end = list_end.min(l.jobs_y.saturating_sub(1));
+    }
+    let side = app.show_next && w >= SIDE_MIN_WIDTH;
+    let list_w = if side { w * 69 / 100 } else { w };
+    if side {
+        l.side = Some(list_w + 3);
+    }
+    if list_end > list_y {
+        l.list = Some(ListArea {
+            y: list_y,
+            rows: list_end - list_y,
+            width: list_w,
+        });
+    }
+    l
+}
+
+// ---------- painting helpers ----------
+
+pub(crate) fn st(fg: Color, bg: Color) -> Style {
+    Style::new().fg(fg).bg(bg)
+}
+
+/// Write `s` at (x, y), cut at the right margin. Returns the x after it.
+pub(crate) fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) -> u16 {
+    let area = buf.area;
+    if y >= area.height || x >= area.width {
+        return x;
+    }
+    let max = (area.width - x) as usize;
+    let (end, _) = buf.set_stringn(x, y, s, max, style);
+    end
+}
+
+/// Write `s` so that it ends at `right`.
+pub(crate) fn right(buf: &mut Buffer, right: u16, y: u16, s: &str, style: Style) {
+    let w = width(s) as u16;
+    put(buf, right.saturating_sub(w), y, s, style);
+}
+
+pub(crate) fn band(buf: &mut Buffer, x: u16, y: u16, w: u16, bg: Color) {
+    let area = buf.area;
+    if y >= area.height {
+        return;
+    }
+    for i in x..(x + w).min(area.width) {
+        buf[(i, y)].set_bg(bg);
     }
 }
 
-/// What Enter does in the command palette.
-#[derive(Debug, PartialEq, Eq)]
-enum PaletteEnter {
-    /// Put this text in the field, because the command needs an argument.
-    Fill(String),
-    /// Run this command line.
-    Run(String),
-}
-
-/// Enter runs the highlighted item, unless the typed text already has arguments,
-/// in which case the typed text runs as it is.
-fn palette_enter(input: &str, matching: &[&palette::PaletteItem], selected: usize) -> PaletteEnter {
-    let input = input.trim();
-    let clean = input.strip_prefix('/').unwrap_or(input);
-    if clean.contains(char::is_whitespace) {
-        return PaletteEnter::Run(input.to_string());
-    }
-    match matching.get(selected) {
-        Some(item) if matches!(item.cmd, "/dir" | "/search") => {
-            PaletteEnter::Fill(format!("{} ", item.cmd))
+/// Key hints: the key in bold, what it does in muted text.
+pub(crate) fn hints(buf: &mut Buffer, y: u16, bg: Color, list: &[(&str, &str)]) {
+    let limit = buf.area.width.saturating_sub(M);
+    let mut x = M;
+    for (k, t) in list {
+        let w = (width(k) + 1 + width(t)) as u16;
+        if x + w > limit {
+            break;
         }
-        Some(item) => PaletteEnter::Run(item.cmd.to_string()),
-        None => PaletteEnter::Run(input.to_string()),
+        x = put(buf, x, y, k, st(TEXT, bg).add_modifier(Modifier::BOLD)) + 1;
+        x = put(buf, x, y, t, st(MUTED, bg)) + 4;
     }
 }
 
-struct AppUi {
-    library_dir: PathBuf,
-    tools: Option<Tools>,
-    player: Option<Player>,
-    config: Config,
-    songs: Vec<Song>,
-    filtered_indices: Vec<usize>,
-    lib_selected: usize,
-    playlist_selected: usize,
-    focus: Focus,
-    jobs: Arc<Mutex<Vec<Job>>>,
-    search_query: String,
-    add_url: String,
-    add_name: String,
-    add_start: String,
-    add_end: String,
-    add_field: AddField,
-    prompt: Option<PromptType>,
-    status_message: Option<(String, Instant)>,
-    /// Failed downloads already reported in the status line.
-    reported_errors: usize,
-    help_scroll: u16,
-    command_input: String,
-    command_palette_selected: usize,
-    settings: SettingsState,
-    last_completed_jobs: usize,
-    should_quit: bool,
+/// The search match in `s`, as a range of bytes, ignoring case and accents.
+fn find_match(s: &str, query: &str) -> Option<(usize, usize)> {
+    let q = text::fold(query.trim());
+    if q.is_empty() {
+        return None;
+    }
+    let mut folded = String::new();
+    let mut origin = Vec::new();
+    for (i, c) in s.char_indices() {
+        for f in text::fold(&c.to_string()).chars() {
+            folded.push(f);
+            origin.push((i, i + c.len_utf8()));
+        }
+    }
+    let at = folded.find(&q)?;
+    let first = folded[..at].chars().count();
+    let n = q.chars().count();
+    Some((origin[first].0, origin[first + n - 1].1))
 }
 
-impl AppUi {
-    pub fn new(library_dir: PathBuf, tools: Option<Tools>, config: Config) -> Self {
-        let player = Player::try_new();
-        if let Some(p) = &player {
-            p.set_volume(config.volume());
+/// Text with the search match underlined in TEXT.
+fn put_match(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    s: &str,
+    style: Style,
+    query: &str,
+    keep: bool,
+) -> u16 {
+    match find_match(s, query) {
+        Some((a, b)) => {
+            let x = put(buf, x, y, &s[..a], style);
+            let hit = if keep { style } else { style.fg(TEXT) };
+            let x = put(buf, x, y, &s[a..b], hit.add_modifier(Modifier::UNDERLINED));
+            put(buf, x, y, &s[b..], style)
         }
-        let jobs = Arc::new(Mutex::new(Vec::new()));
-        let mut app = Self {
-            library_dir,
-            tools,
-            player,
-            config,
-            songs: Vec::new(),
-            filtered_indices: Vec::new(),
-            lib_selected: 0,
-            playlist_selected: 0,
-            focus: Focus::Library,
-            jobs,
-            search_query: String::new(),
-            add_url: String::new(),
-            add_name: String::new(),
-            add_start: String::new(),
-            add_end: String::new(),
-            add_field: AddField::Url,
-            prompt: None,
-            status_message: None,
-            reported_errors: 0,
-            help_scroll: 0,
-            command_input: String::new(),
-            command_palette_selected: 0,
-            settings: SettingsState::default(),
-            last_completed_jobs: 0,
-            should_quit: false,
+        None => put(buf, x, y, s, style),
+    }
+}
+
+// ---------- the screen ----------
+
+pub fn render(app: &App, frame: &mut Frame) {
+    let area = frame.area();
+    draw(app, frame.buffer_mut(), area);
+}
+
+/// Draw into a buffer. The terminal and the tests both use this.
+pub fn draw(app: &App, buf: &mut Buffer, area: Rect) {
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            buf[(x, y)].reset();
+            buf[(x, y)].set_style(st(TEXT, BG));
+        }
+    }
+    let l = layout(app);
+    if l.tiny {
+        put(
+            buf,
+            0,
+            0,
+            &fit("Make the window larger to use ytcut.", app.width as usize),
+            st(TEXT, BG),
+        );
+    } else if let Overlay::Keys { scroll } = app.overlay {
+        keys_page(app, buf, scroll);
+    } else {
+        main_screen(app, buf, &l);
+    }
+    if app.no_color {
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let cell = &mut buf[(x, y)];
+                if cell.bg == SELECT || cell.bg == ACCENT {
+                    cell.modifier.insert(Modifier::REVERSED);
+                }
+                cell.fg = Color::Reset;
+                cell.bg = Color::Reset;
+            }
+        }
+    }
+}
+
+fn count(n: usize) -> String {
+    match n {
+        0 => "no songs".into(),
+        1 => "1 song".into(),
+        n => format!("{n} songs"),
+    }
+}
+
+fn main_screen(app: &App, buf: &mut Buffer, l: &Layout) {
+    let w = app.width;
+    let in_next = app.next_in_place();
+    let list_w = l.list.map_or(w, |a| a.width);
+    if l.header {
+        let bold = st(TEXT, BG).add_modifier(Modifier::BOLD);
+        if in_next {
+            put(buf, M, 1, "Next", bold);
+            if app.queue.shuffle {
+                right(buf, w - M, 1, "shuffled", st(MUTED, BG));
+            }
+        } else {
+            put(buf, M, 1, "ytcut", bold);
+            if app.loaded {
+                right(buf, list_w - M, 1, &count(app.songs.len()), st(MUTED, BG));
+            }
+        }
+    }
+    let empty = app.loaded && app.songs.is_empty();
+    if let Some(list) = l.list {
+        if in_next {
+            next_list(app, buf, list);
+        } else if !app.loaded {
+            put(
+                buf,
+                M,
+                list.y,
+                &format!("Reading {}.", app.settings.library_label),
+                st(MUTED, BG),
+            );
+        } else if empty {
+            empty_library(app, buf, list);
+        } else if app.visible.is_empty() {
+            let q = fit(app.search.text.trim(), (w as usize).saturating_sub(30));
+            put(
+                buf,
+                M,
+                list.y,
+                &format!("No song matches “{q}”."),
+                st(MUTED, BG),
+            );
+        } else {
+            song_list(app, buf, list);
+        }
+        if let Some(x) = l.side {
+            side_panel(app, buf, x, list);
+        }
+    }
+    jobs(app, buf, l);
+    if let Some(p) = l.player {
+        player(app, buf, p);
+    }
+    if let Some((y, h)) = l.drawer {
+        for r in y..y + h {
+            band(buf, 0, r, w, SHEET);
+        }
+        drawer::draw(app, buf, y, h);
+    }
+    if let Some(y) = l.hints_y {
+        bottom_line(app, buf, y, in_next, empty);
+    }
+}
+
+fn bottom_line(app: &App, buf: &mut Buffer, y: u16, in_next: bool, empty: bool) {
+    let w = app.width;
+    if let Some(n) = &app.notice {
+        let fg = if n.error { TAIL } else { TEXT };
+        put(buf, M, y, &fit(&n.text, (w - 2 * M) as usize), st(fg, BG));
+        return;
+    }
+    let play = if app.playing { "pause" } else { "play" };
+    if empty {
+        hints(buf, y, BG, &[("?", "all keys"), ("q", "quit")]);
+    } else if in_next {
+        hints(
+            buf,
+            y,
+            BG,
+            &[("Enter", "play"), ("d", "remove"), ("Tab", "library")],
+        );
+    } else if w < ARTIST_MIN_WIDTH {
+        hints(
+            buf,
+            y,
+            BG,
+            &[
+                ("space", play),
+                ("x", "random"),
+                ("/", "search"),
+                ("?", "keys"),
+            ],
+        );
+    } else if app.show_next {
+        hints(
+            buf,
+            y,
+            BG,
+            &[
+                ("space", play),
+                ("x", "play random"),
+                ("/", "search"),
+                ("a", "add"),
+                ("Tab", "hide next"),
+                ("?", "all keys"),
+            ],
+        );
+    } else {
+        hints(
+            buf,
+            y,
+            BG,
+            &[
+                ("space", play),
+                ("x", "play random"),
+                ("/", "search"),
+                ("a", "add"),
+                ("?", "all keys"),
+            ],
+        );
+    }
+}
+
+/// One row of a song list.
+#[allow(clippy::too_many_arguments)]
+fn song_row(
+    buf: &mut Buffer,
+    y: u16,
+    w: u16,
+    title: &str,
+    artist: &str,
+    duration: Option<f64>,
+    selected: bool,
+    playing: bool,
+    no_color: bool,
+    query: &str,
+) {
+    let bg = if selected { SELECT } else { BG };
+    if selected {
+        band(buf, 1, y, w.saturating_sub(2), SELECT);
+        if no_color {
+            // Reverse video marks the row without colour.
+            band(buf, 1, y, w.saturating_sub(2), SELECT);
+        }
+    }
+    let r = w - M;
+    let with_artist = w >= ARTIST_MIN_WIDTH;
+    let ac = w * 56 / 100;
+    let len = duration.map(text::time).unwrap_or_default();
+    let base = if playing {
+        st(ACCENT, bg).add_modifier(Modifier::BOLD)
+    } else {
+        st(TEXT, bg)
+    };
+    if playing {
+        put(buf, 1, y, "▍", st(ACCENT, bg));
+    }
+    let title_end = if with_artist {
+        ac
+    } else {
+        r.saturating_sub(width(&len) as u16 + 1)
+    };
+    let tw = title_end.saturating_sub(M + 1) as usize;
+    put_match(buf, M, y, &fit(title, tw), base, query, playing);
+    if with_artist {
+        let aw = r.saturating_sub(8 + ac) as usize;
+        put_match(buf, ac, y, &fit(artist, aw), st(MUTED, bg), query, false);
+    }
+    right(
+        buf,
+        r,
+        y,
+        &len,
+        st(if playing { ACCENT } else { MUTED }, bg),
+    );
+}
+
+fn song_list(app: &App, buf: &mut Buffer, list: crate::ui::ListArea) {
+    let current = app.queue.current();
+    let query = if app.search.text.trim().is_empty() {
+        ""
+    } else {
+        app.search.text.as_str()
+    };
+    for (i, &id) in app
+        .visible
+        .iter()
+        .enumerate()
+        .skip(app.top)
+        .take(list.rows as usize)
+    {
+        let Some(s) = app.song(id) else { continue };
+        let y = list.y + (i - app.top) as u16;
+        let selected = i == app.selected;
+        song_row(
+            buf,
+            y,
+            list.width,
+            &s.title,
+            &s.artist,
+            s.duration,
+            selected,
+            Some(id) == current,
+            app.no_color,
+            query,
+        );
+    }
+}
+
+fn next_list(app: &App, buf: &mut Buffer, list: ListArea) {
+    let up = app.upcoming();
+    if up.is_empty() {
+        let text = if app.queue.repeat == Repeat::Off {
+            "Nothing is waiting. Playback stops after this song."
+        } else {
+            "Nothing is waiting. The list starts over."
         };
-        app.refresh_songs();
-        app
+        put(
+            buf,
+            M,
+            list.y,
+            &fit(text, (app.width - 2 * M) as usize),
+            st(MUTED, BG),
+        );
+        return;
     }
+    for (i, (_, s)) in up
+        .iter()
+        .enumerate()
+        .skip(app.next_top)
+        .take(list.rows as usize)
+    {
+        let y = list.y + (i - app.next_top) as u16;
+        song_row(
+            buf,
+            y,
+            list.width,
+            &s.title,
+            &s.artist,
+            s.duration,
+            i == app.next_selected,
+            false,
+            app.no_color,
+            "",
+        );
+    }
+}
 
-    pub fn refresh_songs(&mut self) {
-        if let Ok(songs) = library::list(&self.library_dir) {
-            self.songs = songs;
+fn side_panel(app: &App, buf: &mut Buffer, x: u16, list: ListArea) {
+    let w = app.width;
+    put(buf, x, 1, "Next", st(TEXT, BG).add_modifier(Modifier::BOLD));
+    if app.queue.shuffle {
+        right(buf, w - M, 1, "shuffled", st(MUTED, BG));
+    }
+    let up = app.upcoming();
+    if up.is_empty() {
+        put(buf, x, list.y, "Nothing is waiting.", st(MUTED, BG));
+    }
+    let tw = (w - M).saturating_sub(x + 7) as usize;
+    for (i, (_, s)) in up.iter().take(list.rows as usize).enumerate() {
+        let y = list.y + i as u16;
+        put(
+            buf,
+            x,
+            y,
+            &fit(&s.title, tw),
+            st(if i == 0 { TEXT } else { MUTED }, BG),
+        );
+        right(
+            buf,
+            w - M,
+            y,
+            &s.duration.map(text::time).unwrap_or_default(),
+            st(MUTED, BG),
+        );
+    }
+}
+
+fn jobs(app: &App, buf: &mut Buffer, l: &Layout) {
+    let w = app.width;
+    let small = w < ARTIST_MIN_WIDTH;
+    for (i, job) in app.jobs.iter().take(l.jobs as usize).enumerate() {
+        let y = l.jobs_y + i as u16;
+        let label = match job.state {
+            JobState::Waiting => "Waiting",
+            JobState::Running if small => "Getting",
+            JobState::Running => "Downloading",
+        };
+        let x = put(buf, M, y, label, st(MUTED, BG)) + 2;
+        let x = x.max(M + if small { 9 } else { 13 });
+        put(buf, x, y, &fit(&job.title, 14), st(TEXT, BG));
+        let bar_x = x + 14 + 3;
+        let pct = format!("{}%", (job.progress * 100.0).round() as u32);
+        let end = (w - M).saturating_sub(6);
+        if bar_x >= end {
+            continue;
+        }
+        let n = end - bar_x;
+        let done = if job.state == JobState::Waiting {
+            0
         } else {
-            self.songs.clear();
-        }
-        self.apply_search_filter();
-    }
-
-    pub fn apply_search_filter(&mut self) {
-        let q = self.search_query.trim().to_lowercase();
-        if q.is_empty() {
-            self.filtered_indices = (0..self.songs.len()).collect();
-        } else {
-            self.filtered_indices = self
-                .songs
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.name.to_lowercase().contains(&q))
-                .map(|(i, _)| i)
-                .collect();
-        }
-        if self.lib_selected >= self.filtered_indices.len() && !self.filtered_indices.is_empty() {
-            self.lib_selected = self.filtered_indices.len() - 1;
-        }
-    }
-
-    /// Esc in the lists: clear an active search, otherwise nothing.
-    fn clear_search(&mut self) {
-        if !self.search_query.is_empty() {
-            self.search_query.clear();
-            self.apply_search_filter();
-            self.set_status("Search cleared.");
-        }
-    }
-
-    pub fn set_status(&mut self, msg: impl Into<String>) {
-        self.status_message = Some((msg.into(), Instant::now()));
-    }
-
-    pub fn run_loop<B: ratatui::backend::Backend>(
-        &mut self,
-        terminal: &mut Terminal<B>,
-    ) -> Result<()> {
-        let tick_rate = Duration::from_millis(150);
-        let mut last_tick = Instant::now();
-
-        while !self.should_quit {
-            // Periodic tick
-            if let Some(player) = &mut self.player {
-                player.tick(true);
-            }
-
-            // Auto-refresh library if any download completed
-            let done_count = {
-                let jobs = self.jobs.lock().unwrap();
-                jobs.iter()
-                    .filter(|j| j.status == Status::Done || j.status == Status::Exists)
-                    .count()
+            (job.progress * n as f64).round() as u16
+        };
+        for k in 0..n {
+            let (c, fg) = if k < done {
+                ('━', TEXT)
+            } else {
+                ('─', DIM)
             };
-            if done_count != self.last_completed_jobs {
-                self.last_completed_jobs = done_count;
-                self.refresh_songs();
-            }
-
-            // Report each failed download once, as an ordinary message that expires.
-            let failures: Vec<String> = {
-                let jobs = self.jobs.lock().unwrap();
-                jobs.iter()
-                    .filter(|j| j.status == Status::Error)
-                    .map(|j| j.message.clone())
-                    .collect()
-            };
-            if failures.len() > self.reported_errors {
-                self.reported_errors = failures.len();
-                if let Some(message) = failures.last() {
-                    self.set_status(failure_message(message));
-                }
-            }
-
-            if let Some((_, time)) = &self.status_message {
-                if time.elapsed() > Duration::from_secs(8) {
-                    self.status_message = None;
-                }
-            }
-
-            terminal.draw(|f| self.render(f))?;
-
-            let timeout = tick_rate.saturating_sub(last_tick.elapsed());
-            if event::poll(timeout)? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind == KeyEventKind::Press {
-                        self.handle_key(key.code, key.modifiers);
-                    }
-                }
-            }
-
-            if last_tick.elapsed() >= tick_rate {
-                last_tick = Instant::now();
-            }
+            buf[(bar_x + k, y)].set_char(c).set_style(st(fg, BG));
         }
-        Ok(())
+        if job.state == JobState::Running {
+            right(buf, w - M, y, &pct, st(MUTED, BG));
+        }
     }
+}
 
-    fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
-        // Global quit check
-        if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
-            self.should_quit = true;
-            return;
+fn player(app: &App, buf: &mut Buffer, p: PlayerArea) {
+    let w = app.width;
+    let n = w - 2 * M;
+    let Some(song) = app.current() else {
+        if let Some(reason) = &app.no_device {
+            let msg = format!("{reason} You can still look through songs and add new ones.");
+            put(buf, M, p.y, &fit(&msg, n as usize), st(MUTED, BG));
         }
+        return;
+    };
+    let then = if w >= 80 {
+        app.queue
+            .then()
+            .and_then(|id| app.song(id))
+            .map(|s| format!("then {}", fit(&s.title, 28)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let tw = (n as usize).saturating_sub(width(&then) + 3);
+    let x = put(
+        buf,
+        M,
+        p.y,
+        &fit(&song.title, tw),
+        st(TEXT, BG).add_modifier(Modifier::BOLD),
+    );
+    if !song.artist.is_empty()
+        && (x + 3 + width(&song.artist) as u16) < (w - M).saturating_sub(width(&then) as u16 + 2)
+    {
+        put(buf, x + 3, p.y, &song.artist, st(MUTED, BG));
+    }
+    right(buf, w - M, p.y, &then, st(MUTED, BG));
 
-        // Manual refresh check
-        if code == KeyCode::F(5)
-            || (code == KeyCode::Char('r') && modifiers.contains(KeyModifiers::CONTROL))
+    let len = app.length();
+    let played = len.map_or(0.0, |l| if l > 0.0 { app.position / l } else { 0.0 });
+    let peaks = app
+        .peaks
+        .as_ref()
+        .filter(|(path, _)| *path == song.path)
+        .map(|(_, p)| p.as_slice());
+    wave::progress(buf, M, p.wave_y, n, p.wave_rows, peaks, played, BG);
+
+    let elapsed = text::time(app.position);
+    let x = put(buf, M, p.time_y, &elapsed, st(ACCENT, BG));
+    if app.no_device.is_some() {
+        put(buf, x + 2, p.time_y, "no sound device", st(MUTED, BG));
+    } else if !app.playing {
+        put(buf, x + 2, p.time_y, "paused", st(MUTED, BG));
+    }
+    if let Some(len) = len {
+        right(buf, w - M, p.time_y, &text::time(len), st(MUTED, BG));
+    }
+    let mut flags = Vec::new();
+    if app.queue.shuffle {
+        flags.push("shuffled");
+    }
+    match app.queue.repeat {
+        Repeat::One => flags.push("repeat one"),
+        Repeat::Off => flags.push("repeat off"),
+        Repeat::All => {}
+    }
+    if !flags.is_empty() && w >= 50 {
+        let f = flags.join("   ");
+        let x = (w - width(&f) as u16) / 2;
+        put(buf, x, p.time_y, &f, st(MUTED, BG));
+    }
+}
+
+/// The logo, as half blocks. See design/empty.txt.
+const LOGO: [&str; 10] = [
+    "█▄",
+    "████▄▄",
+    "███████▄",
+    "██████▀ ▄██▄",
+    "████▀ ▄███████▄▄",
+    "██▀ ▄████████▀",
+    "▀ ▄██████▀▀",
+    "▄█████▀▀",
+    "███▀",
+    "▀",
+];
+
+fn empty_library(app: &App, buf: &mut Buffer, list: ListArea) {
+    let room = list.rows;
+    let mut y = list.y;
+    if room >= 17 {
+        y = list.y + 3;
+        for (i, line) in LOGO.iter().enumerate() {
+            put(buf, M, y + i as u16, line, st(TEXT, BG));
+        }
+        y += LOGO.len() as u16 + 1;
+    }
+    let msg = format!("No songs in {} yet.", app.settings.library_label);
+    put(
+        buf,
+        M,
+        y,
+        &fit(&msg, (app.width - 2 * M) as usize),
+        st(TEXT, BG).add_modifier(Modifier::BOLD),
+    );
+    let bold = st(TEXT, BG).add_modifier(Modifier::BOLD);
+    if room >= 4 {
+        let x = put(buf, M, y + 2, "a", bold);
+        put(buf, x + 1, y + 2, "add one from YouTube", st(MUTED, BG));
+        let x = put(buf, M, y + 3, ",", bold);
+        put(buf, x + 1, y + 3, "choose another folder", st(MUTED, BG));
+    }
+}
+
+/// The key page, built from the same table that handles the keys.
+/// A line of the keys page: key, what it does, and whether it is a title.
+type KeyLine<'a> = (&'a str, &'a str, bool);
+
+fn keys_page(app: &App, buf: &mut Buffer, scroll: u16) {
+    let w = app.width;
+    put(buf, M, 1, "Keys", st(TEXT, BG).add_modifier(Modifier::BOLD));
+    right(buf, w - M, 1, "Esc closes", st(MUTED, BG));
+    let column = |groups: &[Group], tight: bool| {
+        let mut lines: Vec<(&str, &str, bool)> = Vec::new();
+        for g in groups {
+            if !tight {
+                lines.push((g.title(), "", true));
+                lines.push(("", "", false));
+            }
+            for (k, d) in keys::help(*g) {
+                lines.push((k, d, false));
+            }
+            lines.push(("", "", false));
+            if !tight {
+                lines.push(("", "", false));
+            }
+        }
+        lines
+    };
+    let two = w >= ARTIST_MIN_WIDTH;
+    let cols: Vec<(u16, Vec<KeyLine>)> = if two {
+        vec![
+            (M, column(&[Group::Play, Group::Leave], false)),
+            (w / 2 + 3, column(&[Group::Songs, Group::LookAround], false)),
+        ]
+    } else {
+        vec![(
+            M,
+            column(
+                &[Group::Play, Group::Songs, Group::LookAround, Group::Leave],
+                true,
+            ),
+        )]
+    };
+    let top = if two { 4 } else { 3 };
+    let rows = app.height.saturating_sub(top + 1);
+    let longest = cols.iter().map(|(_, l)| l.len()).max().unwrap_or(0) as u16;
+    let scroll = scroll.min(longest.saturating_sub(rows));
+    for (x, lines) in cols {
+        for (i, (k, d, title)) in lines
+            .iter()
+            .enumerate()
+            .skip(scroll as usize)
+            .take(rows as usize)
         {
-            self.refresh_songs();
-            self.set_status("Library refreshed.");
-            return;
-        }
-
-        match self.focus {
-            Focus::Prompt => self.handle_prompt_key(code),
-            Focus::Add => self.handle_add_key(code),
-            Focus::Command => self.handle_command_key(code),
-            Focus::Settings => self.handle_settings_key(code),
-            Focus::Help => self.handle_help_key(code),
-            Focus::Library => self.handle_library_key(code),
-            Focus::Playlist => self.handle_playlist_key(code),
-        }
-    }
-
-    fn handle_prompt_key(&mut self, code: KeyCode) {
-        match &self.prompt {
-            Some(PromptType::Delete(name)) => match code {
-                KeyCode::Char('y') | KeyCode::Char('Y') => {
-                    let _ = library::delete(&self.library_dir, name);
-                    self.set_status(format!("Deleted {name}"));
-                    self.prompt = None;
-                    self.focus = Focus::Library;
-                    self.refresh_songs();
-                }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                    self.prompt = None;
-                    self.focus = Focus::Library;
-                }
-                _ => {}
-            },
-            None => {
-                self.focus = Focus::Library;
-            }
-        }
-    }
-
-    fn handle_command_key(&mut self, code: KeyCode) {
-        let matching = matching_commands(&self.command_input);
-        match code {
-            KeyCode::Esc => {
-                self.command_input.clear();
-                self.command_palette_selected = 0;
-                self.focus = Focus::Library;
-            }
-            KeyCode::Down | KeyCode::Tab => {
-                if !matching.is_empty() {
-                    self.command_palette_selected =
-                        (self.command_palette_selected + 1) % matching.len();
-                }
-            }
-            KeyCode::Up => {
-                if !matching.is_empty() {
-                    if self.command_palette_selected == 0 {
-                        self.command_palette_selected = matching.len() - 1;
-                    } else {
-                        self.command_palette_selected -= 1;
-                    }
-                }
-            }
-            KeyCode::Enter => {
-                match palette_enter(
-                    &self.command_input,
-                    &matching,
-                    self.command_palette_selected,
-                ) {
-                    PaletteEnter::Fill(text) => self.command_input = text,
-                    PaletteEnter::Run(command) => {
-                        self.command_input.clear();
-                        self.command_palette_selected = 0;
-                        self.execute_command(&command);
-                    }
-                }
-            }
-            KeyCode::Backspace => {
-                self.command_input.pop();
-                self.command_palette_selected = 0;
-            }
-            KeyCode::Char(c) => {
-                self.command_input.push(c);
-                self.command_palette_selected = 0;
-            }
-            _ => {}
-        }
-    }
-
-    fn execute_command(&mut self, input: &str) {
-        let trimmed = input.trim();
-        let clean = trimmed.strip_prefix('/').unwrap_or(trimmed);
-        let (cmd, rest) = match clean.split_once(char::is_whitespace) {
-            Some((c, r)) => (c, r.trim()),
-            None => (clean, ""),
-        };
-        match cmd {
-            "settings" | "set" => {
-                self.settings = SettingsState::default();
-                self.focus = Focus::Settings;
-            }
-            "dir" | "folder" => {
-                if rest.is_empty() {
-                    self.set_status("Usage: /dir <path>");
-                } else {
-                    self.set_library_dir(PathBuf::from(rest));
-                }
-                self.focus = Focus::Library;
-            }
-            "add" => {
-                if rest.is_empty() {
-                    self.add_field = AddField::Url;
-                    self.focus = Focus::Add;
-                } else {
-                    self.parse_and_start_download(rest);
-                    self.focus = Focus::Library;
-                }
-            }
-            "background" | "bg" => {
-                self.play_in_background();
-                self.focus = Focus::Library;
-            }
-            "stop" => {
-                let stopped_bg = crate::background::stop().unwrap_or(false);
-                let mut stopped_local = false;
-                if let Some(player) = &mut self.player {
-                    if !player.is_paused() {
-                        player.pause();
-                        stopped_local = true;
-                    }
-                }
-                if stopped_bg && stopped_local {
-                    self.set_status("Stopped background and paused local playback.");
-                } else if stopped_bg {
-                    self.set_status("Stopped background playback.");
-                } else if stopped_local {
-                    self.set_status("Paused local playback.");
-                } else {
-                    self.set_status("No playback is currently active.");
-                }
-                self.focus = Focus::Library;
-            }
-            "search" | "find" => {
-                if rest.is_empty() {
-                    self.search_query.clear();
-                    self.apply_search_filter();
-                    self.set_status("Search filter cleared.");
-                } else {
-                    self.search_query = rest.to_string();
-                    self.apply_search_filter();
-                    self.set_status(format!(
-                        "Filter: \"{rest}\" ({} found, use /search to clear)",
-                        self.filtered_indices.len()
-                    ));
-                }
-                self.focus = Focus::Library;
-            }
-            "refresh" | "reload" => {
-                self.refresh_songs();
-                self.set_status(format!("Library refreshed ({} songs).", self.songs.len()));
-                self.focus = Focus::Library;
-            }
-            "update" => {
-                crate::update::update_now();
-                self.set_status("Updating in the background…");
-                self.focus = Focus::Library;
-            }
-            "help" | "?" => {
-                self.focus = Focus::Help;
-            }
-            "quit" | "q" | "exit" => {
-                self.should_quit = true;
-            }
-            _ => {
-                if !clean.is_empty() {
-                    self.set_status(format!(
-                        "Unknown command: /{clean}. Type /help for commands."
-                    ));
-                }
-                self.focus = Focus::Library;
-            }
-        }
-    }
-
-    fn handle_add_key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Esc => {
-                self.focus = Focus::Library;
-            }
-            KeyCode::Tab | KeyCode::Down => {
-                self.add_field = match self.add_field {
-                    AddField::Url => AddField::Name,
-                    AddField::Name => AddField::Start,
-                    AddField::Start => AddField::End,
-                    AddField::End => AddField::Url,
-                };
-            }
-            KeyCode::Up => {
-                self.add_field = match self.add_field {
-                    AddField::Url => AddField::End,
-                    AddField::Name => AddField::Url,
-                    AddField::Start => AddField::Name,
-                    AddField::End => AddField::Start,
-                };
-            }
-            KeyCode::Enter => {
-                self.trigger_download();
-            }
-            KeyCode::Backspace => match self.add_field {
-                AddField::Url => {
-                    self.add_url.pop();
-                }
-                AddField::Name => {
-                    self.add_name.pop();
-                }
-                AddField::Start => {
-                    self.add_start.pop();
-                }
-                AddField::End => {
-                    self.add_end.pop();
-                }
-            },
-            KeyCode::Char(c) => match self.add_field {
-                AddField::Url => {
-                    self.add_url.push(c);
-                }
-                AddField::Name => {
-                    self.add_name.push(c);
-                }
-                AddField::Start => {
-                    self.add_start.push(c);
-                }
-                AddField::End => {
-                    self.add_end.push(c);
-                }
-            },
-            _ => {}
-        }
-    }
-
-    fn parse_and_start_download(&mut self, rest: &str) {
-        let parts = shlex_split(rest);
-        if parts.is_empty() {
-            self.set_status("Enter a URL first.");
-            return;
-        }
-        let url = parts[0].clone();
-        let mut name = String::new();
-        let mut start = String::new();
-        let mut end = String::new();
-
-        let mut i = 1;
-        while i < parts.len() {
-            match parts[i].as_str() {
-                "--name" | "-n" => {
-                    if i + 1 < parts.len() {
-                        name = parts[i + 1].clone();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "--start" | "-s" => {
-                    if i + 1 < parts.len() {
-                        start = parts[i + 1].clone();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                "--end" | "-e" => {
-                    if i + 1 < parts.len() {
-                        end = parts[i + 1].clone();
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                pos if !pos.starts_with('-') => {
-                    if name.is_empty() {
-                        name = pos.to_string();
-                    } else if start.is_empty() {
-                        start = pos.to_string();
-                    } else if end.is_empty() {
-                        end = pos.to_string();
-                    }
-                    i += 1;
-                }
-                _ => i += 1,
-            }
-        }
-        self.add_url = url;
-        self.add_name = name;
-        self.add_start = start;
-        self.add_end = end;
-        let url = self.add_url.clone();
-        self.start_download(url);
-    }
-
-    fn trigger_download(&mut self) {
-        let url = self.add_url.clone();
-        if url.trim().is_empty() {
-            self.set_status("Enter a URL first.");
-            return;
-        }
-        self.start_download(url);
-        self.focus = Focus::Library;
-    }
-
-    fn start_download(&mut self, url: String) {
-        let url = url.trim().to_string();
-        if url.is_empty() {
-            self.set_status("Enter a URL first.");
-            return;
-        }
-        let Some(tools) = self.tools.clone() else {
-            self.set_status("Tools are not ready yet.");
-            return;
-        };
-        let browser = downloads::resolve_browser(self.config.browser.as_deref());
-        let opts = StartOptions {
-            url,
-            name: self.add_name.trim().to_string(),
-            start: self.add_start.trim().to_string(),
-            end: self.add_end.trim().to_string(),
-        };
-        match downloads::start(
-            &tools,
-            &self.library_dir,
-            Arc::clone(&self.jobs),
-            opts,
-            browser.as_deref(),
-        ) {
-            Ok(_) => {
-                self.set_status("Download started.");
-                self.add_url.clear();
-                self.add_name.clear();
-                self.add_start.clear();
-                self.add_end.clear();
-                self.add_field = AddField::Url;
-            }
-            Err(e) => {
-                self.set_status(format!("Error: {e}"));
-            }
-        }
-    }
-
-    /// Playback controls and sign-in, shared by the library and queue panes.
-    fn handle_common_key(&mut self, code: KeyCode) -> bool {
-        if code == KeyCode::Char('o') {
-            let _ = open::that_detached("https://www.youtube.com/");
-            self.set_status("Opened YouTube in browser for sign-in.");
-            return true;
-        }
-        let Some(player) = &mut self.player else {
-            return false;
-        };
-        match player.handle_control_key(code) {
-            ControlOutcome::Message(msg) => {
-                self.set_status(msg);
-                true
-            }
-            ControlOutcome::Handled => true,
-            ControlOutcome::Unhandled => false,
-        }
-    }
-
-    fn handle_library_key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Char('q') => {
-                self.should_quit = true;
-            }
-            KeyCode::Esc => self.clear_search(),
-            KeyCode::Tab => {
-                self.focus = Focus::Playlist;
-            }
-            KeyCode::Char('/') => {
-                self.command_input.clear();
-                self.focus = Focus::Command;
-            }
-            KeyCode::Char('?') => {
-                self.focus = Focus::Help;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                if !self.filtered_indices.is_empty() {
-                    self.lib_selected =
-                        (self.lib_selected + 1).min(self.filtered_indices.len() - 1);
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.lib_selected = self.lib_selected.saturating_sub(1);
-            }
-            KeyCode::Enter => {
-                self.play_selected_library_song();
-            }
-            KeyCode::Char('d') => {
-                if let Some(&idx) = self.filtered_indices.get(self.lib_selected) {
-                    if let Some(song) = self.songs.get(idx) {
-                        self.prompt = Some(PromptType::Delete(song.name.clone()));
-                        self.focus = Focus::Prompt;
-                    }
-                }
-            }
-            _ => {
-                self.handle_common_key(code);
-            }
-        }
-    }
-
-    fn handle_playlist_key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Char('q') => {
-                self.should_quit = true;
-            }
-            KeyCode::Esc => self.clear_search(),
-            KeyCode::Tab => {
-                self.focus = Focus::Library;
-            }
-            KeyCode::Char('/') => {
-                self.command_input.clear();
-                self.focus = Focus::Command;
-            }
-            KeyCode::Char('?') => {
-                self.focus = Focus::Help;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                if let Some(player) = &self.player {
-                    if !player.queue.is_empty() {
-                        self.playlist_selected =
-                            (self.playlist_selected + 1).min(player.queue.len() - 1);
-                    }
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.playlist_selected = self.playlist_selected.saturating_sub(1);
-            }
-            KeyCode::Enter => {
-                let result = self
-                    .player
-                    .as_mut()
-                    .map(|p| p.play_index(self.playlist_selected));
-                if let Some(Err(e)) = result {
-                    self.set_status(format!("Error: {e:#}"));
-                }
-            }
-            KeyCode::Char('d') => {
-                if let Some(player) = &mut self.player {
-                    player.remove_from_queue(self.playlist_selected);
-                }
-            }
-            _ => {
-                self.handle_common_key(code);
-            }
-        }
-    }
-
-    fn play_selected_library_song(&mut self) {
-        if self.filtered_indices.is_empty() {
-            return;
-        }
-        let song_idx = self.filtered_indices[self.lib_selected];
-        let Some(song) = self.songs.get(song_idx) else {
-            return;
-        };
-        let song_path = self.library_dir.join(&song.name);
-
-        let result = if let Some(player) = &mut self.player {
-            let target_idx = if let Some(pos) = player.queue.iter().position(|p| p == &song_path) {
-                pos
+            let y = top + (i as u16 - scroll);
+            if *title {
+                put(buf, x, y, k, st(MUTED, BG));
             } else {
-                player.add_to_queue(song_path);
-                player.queue.len() - 1
-            };
-            player.play_index(target_idx)
-        } else {
-            Ok(())
-        };
-        if let Err(e) = result {
-            self.set_status(format!("Error: {e:#}"));
-        }
-    }
-
-    fn play_in_background(&mut self) {
-        let (files, shuffle, repeat, start_secs) = if let Some(player) = &mut self.player {
-            let cur_idx = player.current_song_index().unwrap_or(0);
-            let pos_secs = player.position().as_secs();
-
-            if player.queue.is_empty() {
-                // If queue is empty, check if a song is selected in the library
-                if let Some(&song_idx) = self.filtered_indices.get(self.lib_selected) {
-                    if let Some(song) = self.songs.get(song_idx) {
-                        (
-                            vec![self.library_dir.join(&song.name)],
-                            player.shuffle,
-                            player.repeat_one,
-                            None,
-                        )
-                    } else {
-                        self.set_status("No music in library to play in background.");
-                        return;
-                    }
-                } else if !self.songs.is_empty() {
-                    let all_paths: Vec<PathBuf> = self
-                        .songs
-                        .iter()
-                        .map(|s| self.library_dir.join(&s.name))
-                        .collect();
-                    (all_paths, player.shuffle, player.repeat_one, None)
-                } else {
-                    self.set_status("No music in library or queue to play in background.");
-                    return;
-                }
-            } else {
-                // Order files starting with current track, then subsequent tracks, then previous tracks
-                let mut reordered = Vec::with_capacity(player.queue.len());
-                if player.repeat_one {
-                    if let Some(cur) = player.queue.get(cur_idx) {
-                        reordered.push(cur.clone());
-                    }
-                } else {
-                    reordered.extend_from_slice(&player.queue[cur_idx..]);
-                    reordered.extend_from_slice(&player.queue[..cur_idx]);
-                }
-                let start = if pos_secs > 1 { Some(pos_secs) } else { None };
-                (reordered, player.shuffle, player.repeat_one, start)
-            }
-        } else {
-            self.set_status("Audio player is not available.");
-            return;
-        };
-
-        if files.is_empty() {
-            self.set_status("No tracks to play in background.");
-            return;
-        }
-
-        let count = files.len();
-        match crate::background::spawn(&self.library_dir, &files, shuffle, repeat, start_secs) {
-            Ok(()) => {
-                if let Some(player) = &mut self.player {
-                    player.pause();
-                }
-                let song_title = files
-                    .first()
-                    .and_then(|p| p.file_name())
-                    .map(|f| f.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "track".into());
-                self.set_status(format!(
-                    "Playing in background: {} ({} track{}). Stop with /stop or `ytcut stop`.",
-                    song_title,
-                    count,
-                    if count == 1 { "" } else { "s" }
-                ));
-            }
-            Err(e) => {
-                self.set_status(format!("Error starting background playback: {e:#}"));
+                put(buf, x, y, k, st(TEXT, BG).add_modifier(Modifier::BOLD));
+                put(buf, x + 10, y, d, st(TEXT, BG));
             }
         }
-    }
-
-    fn set_library_dir(&mut self, dir: PathBuf) {
-        if !dir.is_dir() {
-            self.set_status(format!(
-                "There is no folder at {}. Check the path and try again.",
-                dir.display()
-            ));
-            return;
-        }
-        self.library_dir = dir.clone();
-        self.config.library_dir = Some(dir.clone());
-        if let Err(e) = self.config.save() {
-            self.set_status(format!("Could not save settings: {e}"));
-            return;
-        }
-        self.refresh_songs();
-        self.set_status(format!("Library folder: {}", dir.display()));
-    }
-
-    fn save_config(&mut self) {
-        if let Err(e) = self.config.save() {
-            self.set_status(format!("Could not save settings: {e}"));
-        }
-    }
-
-    fn cycle_browser(&mut self) {
-        let cur = self.config.browser.as_deref().unwrap_or("auto");
-        let next = match cur {
-            "auto" => "chrome",
-            "chrome" => "chromium",
-            "chromium" => "edge",
-            "edge" => "brave",
-            "brave" => "vivaldi",
-            "vivaldi" => "none",
-            _ => "auto",
-        };
-        self.config.browser = Some(next.to_string());
-        self.save_config();
-    }
-
-    fn cycle_autoupdate(&mut self) {
-        let cur = self.config.autoupdate.as_deref().unwrap_or("auto");
-        let next = match cur {
-            "auto" => "notify",
-            "notify" => "off",
-            _ => "auto",
-        };
-        self.config.autoupdate = Some(next.to_string());
-        self.save_config();
-    }
-
-    fn adjust_volume(&mut self, delta: f32) {
-        let v = (self.config.volume() + delta).clamp(0.0, 1.0);
-        self.config.volume = Some(v);
-        if let Some(p) = &self.player {
-            p.set_volume(v);
-        }
-        self.save_config();
-    }
-
-    fn handle_settings_key(&mut self, code: KeyCode) {
-        if self.settings.editing_dir {
-            match code {
-                KeyCode::Esc => self.settings.editing_dir = false,
-                KeyCode::Enter => {
-                    let dir = self.settings.dir_buf.trim().to_string();
-                    if !dir.is_empty() {
-                        self.set_library_dir(PathBuf::from(dir));
-                    }
-                    self.settings.editing_dir = false;
-                }
-                KeyCode::Backspace => {
-                    self.settings.dir_buf.pop();
-                }
-                KeyCode::Char(c) => self.settings.dir_buf.push(c),
-                _ => {}
-            }
-            return;
-        }
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                self.focus = Focus::Library;
-            }
-            KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
-                self.settings.selected = self.settings.selected.next();
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.settings.selected = self.settings.selected.prev();
-            }
-            KeyCode::Enter => match self.settings.selected {
-                SettingsRow::Dir => {
-                    self.settings.editing_dir = true;
-                    self.settings.dir_buf = self.library_dir.display().to_string();
-                }
-                SettingsRow::Browser => self.cycle_browser(),
-                SettingsRow::Autoupdate => self.cycle_autoupdate(),
-                SettingsRow::Volume => {}
-            },
-            KeyCode::Char('h') | KeyCode::Left => match self.settings.selected {
-                SettingsRow::Browser => self.cycle_browser(),
-                SettingsRow::Autoupdate => self.cycle_autoupdate(),
-                SettingsRow::Volume => self.adjust_volume(-0.05),
-                SettingsRow::Dir => {}
-            },
-            KeyCode::Char('l') | KeyCode::Right => match self.settings.selected {
-                SettingsRow::Browser => self.cycle_browser(),
-                SettingsRow::Autoupdate => self.cycle_autoupdate(),
-                SettingsRow::Volume => self.adjust_volume(0.05),
-                SettingsRow::Dir => {}
-            },
-            _ => {}
-        }
-    }
-
-    fn handle_help_key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::Enter => {
-                self.help_scroll = 0;
-                self.focus = Focus::Library;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.help_scroll = self.help_scroll.saturating_add(1);
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.help_scroll = self.help_scroll.saturating_sub(1);
-            }
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.help_scroll = self.help_scroll.saturating_add(10);
-            }
-            KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(10),
-            KeyCode::Home | KeyCode::Char('g') => self.help_scroll = 0,
-            _ => {}
-        }
-    }
-}
-
-#[cfg(unix)]
-struct StderrSilencer {
-    saved_fd: i32,
-}
-
-#[cfg(unix)]
-impl StderrSilencer {
-    fn new() -> Self {
-        unsafe {
-            use std::os::fd::AsRawFd;
-            extern "C" {
-                fn dup(fd: std::ffi::c_int) -> std::ffi::c_int;
-                fn dup2(oldfd: std::ffi::c_int, newfd: std::ffi::c_int) -> std::ffi::c_int;
-            }
-            let saved_fd = dup(2);
-            if let Ok(dev_null) = std::fs::File::open("/dev/null") {
-                let _ = dup2(dev_null.as_raw_fd(), 2);
-            }
-            Self { saved_fd }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for StderrSilencer {
-    fn drop(&mut self) {
-        if self.saved_fd >= 0 {
-            unsafe {
-                extern "C" {
-                    fn dup2(oldfd: std::ffi::c_int, newfd: std::ffi::c_int) -> std::ffi::c_int;
-                    fn close(fd: std::ffi::c_int) -> std::ffi::c_int;
-                }
-                let _ = dup2(self.saved_fd, 2);
-                let _ = close(self.saved_fd);
-            }
-        }
-    }
-}
-
-pub fn run(library_dir: PathBuf, tools: Option<Tools>, config: Config) -> Result<()> {
-    #[cfg(unix)]
-    let _silencer = StderrSilencer::new();
-
-    // Restore the terminal before a panic message is printed, so that the shell
-    // is usable afterwards and the message is readable.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
-        let _ = crossterm::execute!(io::stdout(), LeaveAlternateScreen);
-        default_hook(info);
-    }));
-
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    crossterm::execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    let mut app = AppUi::new(library_dir, tools, config);
-    let res = app.run_loop(&mut terminal);
-
-    disable_raw_mode()?;
-    crossterm::execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    res
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn items(input: &str) -> Vec<&'static palette::PaletteItem> {
-        matching_commands(input)
-    }
-
-    #[test]
-    fn enter_runs_the_highlighted_item() {
-        let all = items("");
-        let settings = all.iter().position(|i| i.cmd == "/settings").unwrap();
-        assert_eq!(
-            palette_enter("", &all, settings),
-            PaletteEnter::Run("/settings".into())
-        );
-        let sea = items("/sea");
-        assert_eq!(
-            palette_enter("/sea", &sea, 0),
-            PaletteEnter::Fill("/search ".into())
-        );
-        let ref_ = items("ref");
-        assert_eq!(
-            palette_enter("ref", &ref_, 0),
-            PaletteEnter::Run("/refresh".into())
-        );
-    }
-
-    #[test]
-    fn enter_with_arguments_runs_the_typed_text() {
-        let m = items("/search rain");
-        assert_eq!(
-            palette_enter("/search rain", &m, 0),
-            PaletteEnter::Run("/search rain".into())
-        );
     }
 }
