@@ -43,3 +43,24 @@ D.
 E. README release section rewritten. Website download links point to `releases/latest/download/...` in a separate commit (9d4b112); the preview note no longer names 0.4.3.
 
 Checks: `cargo fmt --check` ok; `cargo clippy --all-targets --locked -- -D warnings` ok; `cargo test --locked`: 24 passed.
+- Release build: `cargo build --release --locked` exit 0.
+
+## Tasks 2 to 4: architecture, playback, interface — in progress
+
+Decision: tasks 2, 3 and 4 were built together. The old code mixed state, I/O and drawing so closely that splitting it first and redesigning afterwards would have meant writing most of it twice. The new structure follows AGENTS.md from the start.
+
+Done so far (commits e1a6b4b..bb05002):
+- `src/lib.rs` + `src/main.rs`; pure modules `app.rs` (App, Msg, Effect, `update`), `queue.rs`, `keys.rs`, `field.rs`, `text.rs`, `ui/`; I/O in `src/native/` (audio, library, peaks, downloads, store, term, cli, background, tools, update) talking to the app over one channel.
+- Check `grep -rE "crossterm|rodio|std::(fs|thread|process|net)|Instant::now|SystemTime" src/app.rs src/queue.rs src/ui` prints nothing (also for keys, field, text).
+- `cargo check --lib --no-default-features --target wasm32-unknown-unknown` passes.
+- 21 behaviour tests in `src/app/tests.rs` with a fake clock (play order, search, text fields take letters, random, back within 3 s, play next, repeat modes, seek past end, volume, resume paused, failing songs skipped and all-failing stops once, lost device, no device, add drawer, bad times, notices, delete the playing song, rescan keeps selection, mouse, settings). Queue property test: 300 seeds x 200 random operations.
+- `tests/formats.rs`: every listed format (m4a, m4b, mp3, flac, ogg, oga, wav, aac) decodes and seeks; fixtures are 1 s tones made with ffmpeg.
+- Decision: rename (`R`) writes the title tag and also renames the file to "Artist - Title.ext" (never overwriting).
+- Decision: opening the interface stops a running background player (simple takeover until the socket handover of task 7).
+- `ytcut play FILE...` uses repeat off; `ytcut play` on the folder repeats all. Only the background player (`b`) saves its place, every 5 s and on SIGTERM/SIGHUP.
+
+tmux checks (100x30, test songs): titles, artists and lengths show and tags fill in; the corrupt file is skipped with "Could not play corrupt: it is not a sound file ytcut can read. Skipped it."; waveform drawn; shuffle notices; x then n three times shows "then …" for the next song; quit and reopen (persistent state dir) reopened paused at "Amber Road" 0:22, shuffled (capture `/home/user/check/caps/t3-reopened.txt`).
+
+Could not test here: the container's ALSA null device consumes sound about 80 to 100 times faster than real time, so positions in tmux race ahead and `p` always restarts the song (position > 3 s). The "back within 3 s" and timing behaviour is proven by the unit tests with a fake clock instead. Real audio output needs a person with speakers.
+
+Still to do for these tasks: insta snapshots at 60x16, 80x24, 100x30, 200x50; comparison with design/ screens; CI wasm job; perf and 5000-file timing; images; designer review; before/after captures.
