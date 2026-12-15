@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
@@ -70,9 +70,21 @@ struct Device {
     lost: Arc<AtomicBool>,
 }
 
+/// An open output stream keeps the sound server busy even when silent, so
+/// the engine closes the device after this long without sound and opens it
+/// again when needed.
+const CLOSE_WHEN_IDLE: Duration = Duration::from_secs(3);
+
 struct Engine {
     out: Sender<Msg>,
     device: Option<Device>,
+    /// The song in the player, kept so it can be opened again after the
+    /// device was closed while paused.
+    path: Option<PathBuf>,
+    /// Paused with the device closed: where to continue.
+    parked: Option<f64>,
+    /// Silent since then: paused, stopped or nothing loaded.
+    idle_since: Option<Instant>,
     volume: f32,
     /// Something is playing or paused; when the player runs dry, the song ended.
     loaded: bool,
@@ -85,6 +97,9 @@ impl Engine {
         let mut e = Engine {
             out,
             device: None,
+            path: None,
+            parked: None,
+            idle_since: Some(Instant::now()),
             volume: 1.0,
             loaded: false,
             paused: false,
@@ -153,22 +168,34 @@ impl Engine {
                     d.player.pause();
                 }
                 self.paused = true;
+                self.idle_since = Some(Instant::now());
             }
             Cmd::Resume => {
+                if let (Some(from), Some(path)) = (self.parked.take(), self.path.clone()) {
+                    self.play(&path, from);
+                    return;
+                }
                 if let Some(d) = &self.device {
                     d.player.play();
                 }
                 self.paused = false;
+                self.idle_since = None;
             }
             Cmd::Stop => {
                 if let Some(d) = &self.device {
                     d.player.clear();
                 }
                 self.loaded = false;
+                self.parked = None;
+                self.idle_since = Some(Instant::now());
             }
             Cmd::Seek(to) => {
-                if let Some(d) = &self.device {
-                    let _ = d.player.try_seek(Duration::from_secs_f64(to.max(0.0)));
+                let to = to.max(0.0);
+                if let Some(p) = &mut self.parked {
+                    *p = to;
+                    let _ = self.out.send(Msg::Position(to));
+                } else if let Some(d) = &self.device {
+                    let _ = d.player.try_seek(Duration::from_secs_f64(to));
                     self.report_position(true);
                 }
             }
@@ -191,6 +218,9 @@ impl Engine {
         let Some(d) = &self.device else { return };
         d.player.clear();
         self.loaded = false;
+        self.parked = None;
+        self.path = Some(path.to_path_buf());
+        self.idle_since = None;
         match open_decoder(path) {
             Ok(decoder) => {
                 let duration = decoder.total_duration().map(|d| d.as_secs_f64());
@@ -208,6 +238,7 @@ impl Engine {
                 });
             }
             Err(reason) => {
+                self.idle_since = Some(Instant::now());
                 let _ = self.out.send(Msg::PlayFailed {
                     path: path.to_path_buf(),
                     reason,
@@ -227,6 +258,7 @@ impl Engine {
 
     /// Notice the end of a song, a lost device, and the moving position.
     fn watch(&mut self) {
+        self.close_when_idle();
         let Some(d) = &self.device else { return };
         if d.lost.load(Ordering::SeqCst) {
             self.device = None;
@@ -243,6 +275,23 @@ impl Engine {
             return;
         }
         self.report_position(false);
+    }
+}
+
+impl Engine {
+    fn close_when_idle(&mut self) {
+        let idle = self
+            .idle_since
+            .is_some_and(|t| t.elapsed() >= CLOSE_WHEN_IDLE);
+        let Some(d) = &self.device else { return };
+        if !idle || d.lost.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.loaded && self.paused {
+            self.parked = Some(d.player.get_pos().as_secs_f64());
+        }
+        self.loaded = false;
+        self.device = None;
     }
 }
 
