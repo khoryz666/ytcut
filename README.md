@@ -179,6 +179,6 @@ The [Website workflow](.github/workflows/pages.yml) publishes it to GitHub Pages
 
 ## Release
 
-Releases are made by a person: write the changelog entry, run `scripts/release.sh X.Y.Z`, and push the tag it makes. The [release workflow](.github/workflows/release.yml) checks, builds, creates the GitHub release and publishes to crates.io. [RELEASING.md](RELEASING.md) has the exact steps and the one-time setup.
+Releases are made by a person: write the changelog entry, run `scripts/release.sh X.Y.Z`, and push the tag it makes. The [release workflow](.github/workflows/release.yml) checks, builds, creates the GitHub release and publishes to crates.io.
 
 Once a month Dependabot opens one pull request with the crate and GitHub Actions updates, and a workflow opens one for `flake.lock`. [CI](.github/workflows/ci.yml) checks them; nothing is merged or released without a person.
