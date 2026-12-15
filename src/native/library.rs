@@ -362,6 +362,30 @@ pub fn clean_name(name: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Run with `cargo test --release -- --ignored list_of_5000`. Timing
+    /// depends on the machine, so it does not run by default.
+    #[test]
+    #[ignore = "timing"]
+    fn list_of_5000_shows_within_200_ms() {
+        let dir = std::env::temp_dir().join(format!("ytcut-5000-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let tone = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.m4a");
+        for i in 0..5000 {
+            fs::copy(&tone, dir.join(format!("Song {i:04}.m4a"))).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let files = list(&dir).unwrap();
+        let listed = started.elapsed();
+        let started = std::time::Instant::now();
+        let tags: Vec<_> = files.iter().map(|p| read_tags(p)).collect();
+        let tagged = started.elapsed();
+        fs::remove_dir_all(&dir).unwrap();
+        println!("5000 files: listed in {listed:?}, tags read in {tagged:?}");
+        assert_eq!(files.len(), 5000);
+        assert_eq!(tags.len(), 5000);
+        assert!(listed.as_millis() < 200, "listing took {listed:?}");
+    }
+
     #[test]
     fn clean_name_strips_bad_chars_and_typed_extension() {
         assert_eq!(clean_name(" a/b:c.MP4 "), "a_b_c");
