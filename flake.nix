@@ -15,8 +15,8 @@
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       version = (lib.importTOML ./Cargo.toml).package.version;
-      # Only what the build and the tests read, so that editing the README
-      # or the website does not rebuild ytcut.
+      # Only what the build and the tests read, so that editing the website
+      # or the docs does not rebuild ytcut.
       src = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
@@ -24,6 +24,8 @@
           ./Cargo.lock
           ./src
           ./tests
+          # A test checks that the README's quick commands still parse.
+          ./README.md
           # The interface tests compare each screen with its design.
           (lib.fileset.fileFilter (file: file.hasExt "ans") ./design)
         ];
