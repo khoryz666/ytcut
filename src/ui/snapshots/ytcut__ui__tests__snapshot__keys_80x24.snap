@@ -1,0 +1,24 @@
+---
+source: src/ui/tests.rs
+expression: text_of(& app)
+---
+
+   Keys                                                            Esc closes
+
+
+   Play                                    Songs
+
+   Enter     play from this song           /         search
+   x         play random                   a         add from YouTube
+   space     pause                         c         cut
+   n  p      next, previous                e         play next
+   ←  →      back, forward 5 s             R         rename
+   -  +      volume                        d         delete
+   s         shuffle
+   r         repeat: all, one, off
+                                           Look around
+
+   Leave                                   ↑  ↓      move
+                                           g  G      top, bottom
+   b         quit, keep playing            Tab       show what is next
+   q         quit                          ,         settings

@@ -1,0 +1,19 @@
+---
+source: src/ui/tests.rs
+expression: text_of(& app)
+---
+
+   Keys                          j k scroll    Esc closes
+
+   Enter     play from this song
+   x         play random
+   space     pause
+   n  p      next, previous
+   ←  →      back, forward 5 s
+   -  +      volume
+   s         shuffle
+   r         repeat: all, one, off
+
+   /         search
+   a         add from YouTube
+   c         cut

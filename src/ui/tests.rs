@@ -500,6 +500,23 @@ fn state(name: &str, w: u16, h: u16) -> App {
             );
             app
         }
+        "search" => {
+            let mut app = playing(w, h, SONGS, 142);
+            typ(&mut app, "/ma");
+            app
+        }
+        "settings" | "keys" | "rename" | "delete" | "add" => {
+            let mut app = playing(w, h, SONGS, 142);
+            let key = match name {
+                "settings" => ',',
+                "keys" => '?',
+                "rename" => 'R',
+                "delete" => 'd',
+                _ => 'a',
+            };
+            press(&mut app, Key::Char(key));
+            app
+        }
         _ => panic!("no state {name}"),
     }
 }
@@ -528,5 +545,11 @@ mod snapshot {
         failed_download,
         no_audio_device,
         long_titles,
+        search,
+        settings,
+        keys,
+        rename,
+        delete,
+        add,
     }
 }

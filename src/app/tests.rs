@@ -496,3 +496,21 @@ fn b_leaves_playing_and_settings_change_the_sign_in() {
         matches!(&fx[..], [Effect::SaveSettings(s)] if s.sign_in.as_deref() == Some("Firefox"))
     );
 }
+
+#[test]
+fn search_keeps_the_playing_song_selected_and_esc_keeps_the_song_found() {
+    let mut app = app_with(12);
+    typ(&mut app, "j");
+    press(&mut app, Key::Enter); // Song 01 plays
+    typ(&mut app, "jjj"); // Song 04 selected
+    typ(&mut app, "/1");
+    // Song 04 is hidden; the playing song is shown and selected.
+    assert_eq!(app.visible[app.selected], app.queue.current().unwrap());
+    press(&mut app, Key::Down); // Song 10
+    press(&mut app, Key::Esc);
+    assert_eq!(app.visible.len(), 12);
+    assert_eq!(
+        app.song(app.visible[app.selected]).unwrap().title,
+        "Song 10"
+    );
+}

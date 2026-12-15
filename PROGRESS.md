@@ -45,7 +45,7 @@ E. README release section rewritten. Website download links point to `releases/l
 Checks: `cargo fmt --check` ok; `cargo clippy --all-targets --locked -- -D warnings` ok; `cargo test --locked`: 24 passed.
 - Release build: `cargo build --release --locked` exit 0.
 
-## Tasks 2 to 4: architecture, playback, interface — in progress
+## Tasks 2 to 4: architecture, playback, interface — done
 
 Decision: tasks 2, 3 and 4 were built together. The old code mixed state, I/O and drawing so closely that splitting it first and redesigning afterwards would have meant writing most of it twice. The new structure follows AGENTS.md from the start.
 
@@ -63,4 +63,25 @@ tmux checks (100x30, test songs): titles, artists and lengths show and tags fill
 
 Could not test here: the container's ALSA null device consumes sound about 80 to 100 times faster than real time, so positions in tmux race ahead and `p` always restarts the song (position > 3 s). The "back within 3 s" and timing behaviour is proven by the unit tests with a fake clock instead. Real audio output needs a person with speakers.
 
-Still to do for these tasks: insta snapshots at 60x16, 80x24, 100x30, 200x50; comparison with design/ screens; CI wasm job; perf and 5000-file timing; images; designer review; before/after captures.
+Design comparison (`src/ui/tests.rs`): library, small, search, keys, settings, rename, delete, failed, empty, next and small_next are built from real App states and compared cell by cell (character, foreground, background, bold) with the `.ans` files. Only the waveform rows are masked, since their heights come from the audio. All 11 match. Fixes this needed: two cells between title and artist, accent colour for the lower part of the logo, the download bar one cell longer, no "shuffled" in the player while the next songs show it, no selection band while settings are open, and the selected row in the scenes. add, helpers and cut belong to tasks 5 and 6.
+
+Snapshots (insta, `src/ui/snapshots/`): 15 states x 4 sizes = 60 files: empty, 5 songs, 500 songs, playing, paused, downloading, failed download, no sound device, very long and wide-character titles, search, settings, keys, rename, delete, add. Each was read.
+
+CI: new `wasm` job checks `--no-default-features` for wasm32 and runs the grep check.
+
+Measurements (release build, real-time PulseAudio null sink installed in the container so playback runs at real speed):
+- 5000 files: listed in 8.5 ms, all tags read in 133 ms (`cargo test --release -- --ignored list_of_5000`).
+- CPU, measured from /proc over 20 to 30 s: playing 1.55%; paused 0.06%; idle with nothing loaded 0.20%. First measurement while paused was 1.45%: an open output stream keeps the sound server busy. The engine now closes the device after 3 s of silence and opens it again on play or resume, continuing at the same place.
+
+Images: `ans2png.py` (outside the repo) draws tmux captures with colour. Saved in the shared folder `ytcut/screens/`: before (v0.4.4) and after at 100x30 and 60x16, plus search, settings, keys, next at 60x16 and 140x34, and 200x50.
+
+Designer review, five weakest points found in the captures, all fixed:
+1. Searching moved the selection to the first match even when the playing song matched; now the selected song stays, or the playing song is selected (design/search shows that). Typing and pasting both follow it.
+2. Esc after searching jumped back to the playing song and lost the song the person had just found; now that song stays selected.
+3. Loud, evenly mastered songs drew as a solid block; the waveform is now scaled between a floor (half the 10th percentile) and the loudest column, so the shape shows and silence stays low. Test `loud_songs_still_show_their_shape_and_silence_stays_low`.
+4. After playing a search result alone, the player said "then Low Tide Radio" about the same song; a song followed by itself shows no "then".
+5. The keys page in small windows cut off the list with no sign that it scrolls; the heading now says "j k scroll" when the keys do not fit.
+
+Before and after captures (text) are in the report at the end of these tasks.
+
+You check (not possible here): real speakers, and shrinking a real terminal window slowly; tmux resizes between 200x50, 140x34, 100x30 and 60x16 drew without wrapping or overlap.

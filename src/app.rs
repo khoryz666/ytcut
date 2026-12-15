@@ -544,8 +544,12 @@ impl App {
             .filter(|s| q.is_empty() || s.search.contains(&q))
             .map(|s| s.id)
             .collect();
+        // Keep the selected song; if the search hides it, select the playing
+        // song when it is shown.
+        let at = |id: Id| self.visible.iter().position(|&v| v == id);
         self.selected = keep
-            .and_then(|id| self.visible.iter().position(|&v| v == id))
+            .and_then(at)
+            .or_else(|| self.queue.current().and_then(at))
             .unwrap_or(0);
     }
 
@@ -883,11 +887,9 @@ impl App {
         match press.key {
             Key::Enter => Overlay::None,
             Key::Esc => {
+                // The song found stays selected.
                 self.search.clear();
                 self.refilter();
-                if let Some(id) = self.queue.current() {
-                    self.select_id(id);
-                }
                 Overlay::None
             }
             Key::Up | Key::Down => {
@@ -902,7 +904,6 @@ impl App {
             _ => {
                 if self.search.key(press) {
                     self.refilter();
-                    self.selected = 0;
                 }
                 Overlay::Search
             }
@@ -1365,7 +1366,6 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             Overlay::Search => {
                 app.search.insert(&text);
                 app.refilter();
-                app.selected = 0;
             }
             Overlay::Add(form) => {
                 let focus = form.focus;

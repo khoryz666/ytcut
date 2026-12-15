@@ -420,16 +420,12 @@ fn song_row(
     duration: Option<f64>,
     selected: bool,
     playing: bool,
-    no_color: bool,
     query: &str,
 ) {
     let bg = if selected { SELECT } else { BG };
+    // Without colour, `draw` turns the SELECT band into reverse video.
     if selected {
         band(buf, 1, y, w.saturating_sub(2), SELECT);
-        if no_color {
-            // Reverse video marks the row without colour.
-            band(buf, 1, y, w.saturating_sub(2), SELECT);
-        }
     }
     let r = w - M;
     let with_artist = w >= ARTIST_MIN_WIDTH;
@@ -495,7 +491,6 @@ fn song_list(app: &App, buf: &mut Buffer, list: crate::ui::ListArea) {
             s.duration,
             selected,
             Some(id) == current,
-            app.no_color,
             query,
         );
     }
@@ -534,7 +529,6 @@ fn next_list(app: &App, buf: &mut Buffer, list: ListArea) {
             s.duration,
             i == app.next_selected,
             false,
-            app.no_color,
             "",
         );
     }
@@ -623,6 +617,8 @@ fn player(app: &App, buf: &mut Buffer, p: PlayerArea) {
     let then = if w >= 80 {
         app.queue
             .then()
+            // A song that is followed by itself needs no "then".
+            .filter(|&id| Some(id) != app.queue.current())
             .and_then(|id| app.song(id))
             .map(|s| format!("then {}", fit(&s.title, 28)))
             .unwrap_or_default()
@@ -741,7 +737,6 @@ type KeyLine<'a> = (&'a str, &'a str, bool);
 fn keys_page(app: &App, buf: &mut Buffer, scroll: u16) {
     let w = app.width;
     put(buf, M, 1, "Keys", st(TEXT, BG).add_modifier(Modifier::BOLD));
-    right(buf, w - M, 1, "Esc closes", st(MUTED, BG));
     let column = |groups: &[Group], tight: bool| {
         let mut lines: Vec<(&str, &str, bool)> = Vec::new();
         for g in groups {
@@ -778,6 +773,13 @@ fn keys_page(app: &App, buf: &mut Buffer, scroll: u16) {
     let rows = app.height.saturating_sub(top + 1);
     let longest = cols.iter().map(|(_, l)| l.len()).max().unwrap_or(0) as u16;
     let scroll = scroll.min(longest.saturating_sub(rows));
+    // When the keys do not fit, say how to see the rest.
+    let close = if longest > rows {
+        "j k scroll    Esc closes"
+    } else {
+        "Esc closes"
+    };
+    right(buf, w - M, 1, close, st(MUTED, BG));
     for (x, lines) in cols {
         for (i, (k, d, title)) in lines
             .iter()

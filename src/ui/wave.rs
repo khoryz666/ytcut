@@ -20,10 +20,17 @@ pub fn columns(peaks: &[f32], n: usize) -> Vec<f32> {
         let v = peaks[a..b].iter().fold(0.0f32, |m, &p| m.max(p));
         out.push(v);
     }
+    // Scale between a floor and the loudest column, so that loud, evenly
+    // mastered songs still show their shape instead of a solid block. The
+    // floor is half the level that 10% of the columns stay under, so quiet
+    // parts and silence stay low.
     let max = out.iter().fold(0.0f32, |m, &v| m.max(v));
     if max > 0.0 {
+        let mut sorted = out.clone();
+        sorted.sort_by(f32::total_cmp);
+        let floor = (sorted[sorted.len() / 10] * 0.5).min(max * 0.5);
         for v in &mut out {
-            *v /= max;
+            *v = ((*v - floor) / (max - floor)).clamp(0.0, 1.0);
         }
     }
     out
@@ -86,7 +93,22 @@ mod tests {
     #[test]
     fn columns_resample_and_normalise() {
         let c = columns(&[0.1, 0.2, 0.4, 0.2], 2);
-        assert_eq!(c, vec![0.5, 1.0]);
+        assert!((c[0] - 1.0 / 3.0).abs() < 1e-6 && c[1] == 1.0, "{c:?}");
         assert_eq!(columns(&[0.5], 3), vec![1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn loud_songs_still_show_their_shape_and_silence_stays_low() {
+        let loud: Vec<f32> = (0..100)
+            .map(|i| 0.8 + 0.2 * (i / 10) as f32 / 9.0)
+            .collect();
+        let c = columns(&loud, 10);
+        let lowest = c.iter().fold(1.0f32, |m, &v| m.min(v));
+        assert!(lowest < 0.7, "loud song flattened: {c:?}");
+        let mut quiet = vec![0.0; 50];
+        quiet.extend(vec![0.9; 50]);
+        let c = columns(&quiet, 10);
+        assert_eq!(c[0], 0.0);
+        assert_eq!(c[9], 1.0);
     }
 }
