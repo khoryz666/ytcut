@@ -646,3 +646,324 @@ fn x_stops_a_download_after_asking() {
     assert!(typ(&mut app, "n").is_empty());
     assert_eq!(app.overlay, Overlay::None);
 }
+
+// ---------- cutting ----------
+
+/// Five songs of 200 s; "Song 01" plays at 50 s and "Song 03" is selected.
+fn cut_setup() -> App {
+    let mut app = app_with(5);
+    let tags = files(5)
+        .into_iter()
+        .map(|p| Tags {
+            path: p,
+            duration: Some(200.0),
+            ..Default::default()
+        })
+        .collect();
+    update(&mut app, Msg::Tags(tags));
+    typ(&mut app, "j");
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Position(50.0));
+    typ(&mut app, "jj");
+    app
+}
+
+fn view(app: &App) -> &CutView {
+    match &app.overlay {
+        Overlay::Cut(v) => v,
+        o => panic!("not cutting: {o:?}"),
+    }
+}
+
+fn listened(fx: &[Effect]) -> Option<(f64, Option<f64>)> {
+    fx.iter().find_map(|e| match e {
+        Effect::Listen { from, until, .. } => Some((*from, *until)),
+        _ => None,
+    })
+}
+
+#[test]
+fn c_opens_the_cut_view_and_plays_the_song_from_the_start() {
+    let mut app = cut_setup();
+    let fx = press(&mut app, Key::Char('c'));
+    let v = view(&app);
+    assert_eq!(v.path, PathBuf::from("/m/Song 03.m4a"));
+    assert_eq!((v.start, v.end, v.len), (0.0, 200.0, 200.0));
+    assert_eq!(listened(&fx), Some((0.0, None)));
+    assert!(fx.contains(&Effect::LoadPeaks(PathBuf::from("/m/Song 03.m4a"))));
+    // The playing song's position is kept to go back to.
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+    assert!(!app.playing);
+}
+
+#[test]
+fn the_playing_song_is_cut_from_where_it_is() {
+    let mut app = cut_setup();
+    typ(&mut app, "kk");
+    let fx = press(&mut app, Key::Char('c'));
+    assert_eq!(listened(&fx), Some((50.0, None)));
+}
+
+#[test]
+fn i_and_o_mark_the_moment_they_are_pressed_and_the_last_one_is_active() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(27.0));
+    let fx = press(&mut app, Key::Char('i'));
+    // Marking while listening does not interrupt the music.
+    assert_eq!(listened(&fx), None);
+    update(&mut app, Msg::Position(162.4));
+    press(&mut app, Key::Char('o'));
+    let v = view(&app);
+    assert_eq!((v.start, v.end, v.active), (27.0, 162.4, Marker::End));
+    assert_eq!(v.label(), "0.27-2.42");
+    press(&mut app, Key::Tab);
+    assert_eq!(view(&app).active, Marker::Start);
+}
+
+#[test]
+fn arrows_move_the_active_marker_and_play_a_preview() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(30.0));
+    press(&mut app, Key::Char('i'));
+    let fx = press(&mut app, Key::Right);
+    assert_eq!(view(&app).start, 31.0);
+    // The start preview plays on from the start marker.
+    assert_eq!(listened(&fx), Some((31.0, None)));
+
+    update(&mut app, Msg::Position(120.0));
+    press(&mut app, Key::Char('o'));
+    let fx = press(&mut app, Key::Left);
+    assert_eq!(view(&app).end, 119.0);
+    // The end preview plays the last 1.5 seconds and stops at the marker.
+    assert_eq!(listened(&fx), Some((117.5, Some(119.0))));
+    // Each move starts a new preview, which replaces the last one.
+    let fx = press(&mut app, Key::Left);
+    assert_eq!(
+        fx.iter()
+            .filter(|e| matches!(e, Effect::Listen { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(listened(&fx), Some((116.5, Some(118.0))));
+}
+
+#[test]
+fn z_zooms_to_tenths_around_the_active_marker() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(60.0));
+    press(&mut app, Key::Char('i'));
+    press(&mut app, Key::Char('z'));
+    assert!(view(&app).zoom);
+    // 74 columns at a tenth of a second each, centred on the marker.
+    let (a, b) = view(&app).window(74);
+    assert!(
+        (a - 56.3).abs() < 1e-9 && (b - 63.7).abs() < 1e-9,
+        "{a} {b}"
+    );
+    press(&mut app, Key::Right);
+    assert!((view(&app).start - 60.1).abs() < 1e-9);
+    press(&mut app, Key::Char('z'));
+    press(&mut app, Key::Right);
+    assert!((view(&app).start - 61.1).abs() < 1e-9);
+    assert_eq!(view(&app).window(74), (0.0, 200.0));
+}
+
+#[test]
+fn start_cannot_pass_end_and_the_shortest_cut_is_one_second() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(100.0));
+    press(&mut app, Key::Char('o'));
+    update(&mut app, Msg::Position(150.0));
+    press(&mut app, Key::Char('i'));
+    assert_eq!(view(&app).start, 99.0);
+    assert!(app
+        .notice
+        .as_ref()
+        .unwrap()
+        .text
+        .contains("a second before"));
+    // Arrows stop at the limit and play nothing when nothing moved.
+    let fx = press(&mut app, Key::Right);
+    assert_eq!(view(&app).start, 99.0);
+    assert_eq!(listened(&fx), None);
+    press(&mut app, Key::Tab);
+    press(&mut app, Key::Left);
+    assert_eq!(view(&app).end, 100.0);
+    // Ends never pass the song's length or the start of the song.
+    update(&mut app, Msg::Position(0.0));
+    press(&mut app, Key::Char('i'));
+    for _ in 0..300 {
+        press(&mut app, Key::Right);
+    }
+    press(&mut app, Key::Tab);
+    for _ in 0..300 {
+        press(&mut app, Key::Right);
+    }
+    let v = view(&app);
+    assert_eq!((v.start, v.end), (99.0, 200.0));
+}
+
+#[test]
+fn space_plays_the_selection_and_stops() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(10.0));
+    press(&mut app, Key::Char('i'));
+    update(&mut app, Msg::Position(20.0));
+    press(&mut app, Key::Char('o'));
+    let fx = press(&mut app, Key::Char(' '));
+    assert_eq!(listened(&fx), Some((10.0, Some(20.0))));
+    update(&mut app, Msg::Position(19.9));
+    let fx = update(&mut app, Msg::Ended);
+    // The end of a part is not the end of the song: nothing else starts.
+    assert!(fx.is_empty());
+    assert!(!view(&app).playing);
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+}
+
+#[test]
+fn esc_leaves_without_saving_and_plays_what_played_before() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(70.0));
+    let fx = press(&mut app, Key::Esc);
+    assert!(app.overlay.is_none());
+    assert!(!fx.iter().any(|e| matches!(e, Effect::SaveCut { .. })));
+    assert!(fx.contains(&Effect::Play {
+        path: PathBuf::from("/m/Song 01.m4a"),
+        from: 50.0
+    }));
+    assert!(app.playing);
+    assert_eq!(app.position, 50.0);
+}
+
+#[test]
+fn esc_leaves_a_paused_song_paused() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char(' '));
+    assert!(!app.playing);
+    press(&mut app, Key::Char('c'));
+    let fx = press(&mut app, Key::Esc);
+    assert!(fx.contains(&Effect::Stop));
+    assert!(played(&fx).is_none());
+    assert!(!app.playing);
+    // Space continues where it was.
+    let fx = press(&mut app, Key::Char(' '));
+    assert!(fx.contains(&Effect::Play {
+        path: PathBuf::from("/m/Song 01.m4a"),
+        from: 50.0
+    }));
+}
+
+#[test]
+fn enter_saves_a_new_song_and_selects_it() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(27.0));
+    press(&mut app, Key::Char('i'));
+    update(&mut app, Msg::Position(162.4));
+    press(&mut app, Key::Char('o'));
+    let fx = press(&mut app, Key::Enter);
+    assert!(fx.contains(&Effect::SaveCut {
+        path: PathBuf::from("/m/Song 03.m4a"),
+        start: 27.0,
+        end: 162.4,
+        fetch: false,
+        convert: false,
+    }));
+    assert_eq!(view(&app).stage, Stage::Saving);
+    let fx = update(
+        &mut app,
+        Msg::CutSaved {
+            path: PathBuf::from("/m/Song 03 (0.27-2.42).m4a"),
+            title: "Song 03 (0.27-2.42)".into(),
+        },
+    );
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        app.notice.as_ref().unwrap().text,
+        "Saved Song 03 (0.27-2.42). Enter plays it."
+    );
+    assert_eq!(
+        app.selected_song().map(|s| s.title.as_str()),
+        Some("Song 03 (0.27-2.42)")
+    );
+    // What played before plays on, and the folder is read again.
+    assert!(app.playing);
+    assert!(fx.contains(&Effect::ScanLibrary(PathBuf::from("/m"))));
+    let fx = press(&mut app, Key::Enter);
+    assert_eq!(
+        played(&fx),
+        Some(PathBuf::from("/m/Song 03 (0.27-2.42).m4a"))
+    );
+}
+
+#[test]
+fn a_missing_ffmpeg_or_a_needed_conversion_is_asked_about_first() {
+    let mut app = cut_setup();
+    press(&mut app, Key::Char('c'));
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::CutNeedsFfmpeg);
+    assert_eq!(view(&app).stage, Stage::NeedsFfmpeg);
+    let fx = press(&mut app, Key::Enter);
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::SaveCut {
+            fetch: true,
+            convert: false,
+            ..
+        }
+    )));
+    update(&mut app, Msg::CutNeedsConversion);
+    assert_eq!(view(&app).stage, Stage::NeedsConversion);
+    // Esc goes back to marking without saving.
+    press(&mut app, Key::Esc);
+    assert_eq!(view(&app).stage, Stage::Marking);
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::CutNeedsConversion);
+    let fx = press(&mut app, Key::Enter);
+    assert!(fx
+        .iter()
+        .any(|e| matches!(e, Effect::SaveCut { convert: true, .. })));
+    update(
+        &mut app,
+        Msg::CutFailed("ffmpeg could not cut it: odd".into()),
+    );
+    let v = view(&app);
+    assert_eq!(v.stage, Stage::Marking);
+    assert_eq!(v.error.as_deref(), Some("ffmpeg could not cut it: odd"));
+}
+
+#[test]
+fn a_cut_of_a_downloaded_video_does_not_count_as_the_whole_video() {
+    let mut app = app_with(0);
+    update(
+        &mut app,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: vec![PathBuf::from("/m/Blue (0.10-0.40).m4a")],
+        },
+    );
+    update(
+        &mut app,
+        Msg::Tags(vec![Tags {
+            path: PathBuf::from("/m/Blue (0.10-0.40).m4a"),
+            duration: Some(30.0),
+            video_id: Some("q8Zr2mVx0aE".into()),
+            ..Default::default()
+        }]),
+    );
+    let form = AddForm {
+        info: Some(LinkInfo {
+            id: "q8Zr2mVx0aE".into(),
+            duration: Some(223.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(app.already_added(&form), None);
+}

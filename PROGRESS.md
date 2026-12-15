@@ -111,3 +111,30 @@ Could not test here: YouTube is blocked in this container, so no real download o
     cargo test --release -- --ignored real_download_and_slice
 
 You check: paste a real link, keep 0:30 to 1:00, press Enter, and listen to the start and end of the result. Also check with ffprobe that the result is `aac` at the source's bitrate.
+
+## Task 6 — done
+
+`c` opens the cut view on the selected song (design/cut, design/small_cut): the song plays from where it was (or from the start), the drawer shows its waveform, and `i` / `o` set start and end while listening. `←` `→` nudge the active marker by a second (a tenth when zoomed) and play a short preview: from a start onwards, or the last 1.5 s up to an end. `Tab` switches marker, `z` zooms to tenths of a second around the active marker, `space` plays exactly the part, `Enter` saves, `Esc` goes back to what was playing (playing, paused or nothing).
+
+Decisions:
+- A part is at least one second; the markers cannot cross. A short notice says so when a key is refused.
+- The new song sits next to the original as `Artist - Title (1.30-2.42).ext`, title `Title (1.30-2.42)`, same artist, video ID and cover; it is selected with the notice "Saved X. Enter plays it." Nothing is ever overwritten (" 2" etc.). `ytcut cut <NAME> --start --end [--name] [--convert]` does the same without the interface.
+- The waveform keeps 4000 peaks now (was 1000) so zooming has real detail; long songs are still sampled in 1000 reads.
+- How each format is cut was decided by measuring prototypes, not by guessing: m4a/m4b/aac/mp3 stream copy with the seek before the input; ogg stream copy with the seek on the output (input seek started ~370 ms early); flac and wav re-encoded losslessly (flac copy started 70 ms early, wav copy ended 22 ms late). Anything else asks before converting (AAC 256k, MP3 V0 or Vorbis q7).
+- ffmpeg missing: the view asks once ("Cutting needs ffmpeg, a helper program of about 80 MB.") and fetches it with progress.
+- A cut of a downloaded video keeps its video ID, so "already in your library" now also compares lengths (within 3 s) and the cut does not count as the whole video.
+
+Measured with the test in `src/native/cut/tests.rs` (tone steps, cut 2.370 to 6.620 s, decoded by ffmpeg and by ytcut's own decoder):
+
+| Format | Start | Length |
+|---|---|---|
+| m4a | +0.3 ms (ytcut −1.2 ms) | +21 ms |
+| mp3 | −5 ms | +22 ms |
+| flac | exact | exact |
+| ogg | +41 ms | −18 ms |
+
+Every cut kept exactly the tones of seconds 3 to 6. CI now installs ffmpeg so these tests run there.
+
+Live check in tmux (100x30, null sound sink): opened the view on a 60 s tone file, marked while it played, nudged, zoomed, saved; the new file appeared in the folder with title and artist, the list selected it, and Esc after a second `c` went back to the song that was playing. `ytcut cut` saved m4a and flac parts and refused a part under a second.
+
+You check (not possible here, no speakers): cut the chorus out of a song you know well using only your ears, then play the new song and listen to its start and end.

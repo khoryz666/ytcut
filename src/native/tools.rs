@@ -120,12 +120,35 @@ pub fn ready(dir: &Path) -> Option<Tools> {
 /// The helpers in `dir` or on PATH, downloading any that are missing.
 /// `progress` gets the list of downloads each time it moves.
 pub fn prepare(dir: &Path, progress: &mut dyn FnMut(&[Helper])) -> Result<Tools> {
+    let [yt_dlp, ffmpeg, deno] = get(dir, &NAMES, progress)?;
+    Ok(Tools {
+        yt_dlp,
+        ffmpeg,
+        deno,
+    })
+}
+
+/// ffmpeg, found the same way as for downloads. Never uses the network.
+pub fn ffmpeg(dir: &Path) -> Option<PathBuf> {
+    let [_, ffmpeg, _] = find(dir);
+    ffmpeg
+}
+
+/// ffmpeg alone, downloading it if it is missing; for cutting.
+pub fn get_ffmpeg(dir: &Path, progress: &mut dyn FnMut(&[Helper])) -> Result<PathBuf> {
+    let [_, ffmpeg, _] = get(dir, &["ffmpeg"], progress)?;
+    Ok(ffmpeg)
+}
+
+/// The helpers named in `wanted`, downloading those that are missing. The
+/// others are left as found, or empty.
+fn get(dir: &Path, wanted: &[&str], progress: &mut dyn FnMut(&[Helper])) -> Result<[PathBuf; 3]> {
     let _ = fs::create_dir_all(dir);
     let found = find(dir);
     let mut list: Vec<Helper> = found
         .iter()
         .zip(NAMES)
-        .filter(|(f, _)| f.is_none())
+        .filter(|(f, name)| f.is_none() && wanted.contains(name))
         .map(|(_, name)| Helper {
             name: name.to_string(),
             done: 0,
@@ -136,10 +159,13 @@ pub fn prepare(dir: &Path, progress: &mut dyn FnMut(&[Helper])) -> Result<Tools>
     if !list.is_empty() {
         progress(&list);
     }
-    let mut paths = Vec::new();
-    for ((asset, name), have) in ASSETS.iter().zip(NAMES).zip(found) {
+    let mut paths: [PathBuf; 3] = Default::default();
+    for (i, ((asset, name), have)) in ASSETS.iter().zip(NAMES).zip(found).enumerate() {
         if let Some(p) = have {
-            paths.push(p);
+            paths[i] = p;
+            continue;
+        }
+        if !wanted.contains(&name) {
             continue;
         }
         let dest = own_copy(dir, name);
@@ -158,15 +184,9 @@ pub fn prepare(dir: &Path, progress: &mut dyn FnMut(&[Helper])) -> Result<Tools>
             Err(_) if name == "deno" => {}
             Err(e) => return Err(e.context(format!("could not get {name}"))),
         }
-        paths.push(dest);
+        paths[i] = dest;
     }
-    let mut paths = paths.into_iter();
-    let mut next = || paths.next().unwrap_or_default();
-    Ok(Tools {
-        yt_dlp: next(),
-        ffmpeg: next(),
-        deno: next(),
-    })
+    Ok(paths)
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {

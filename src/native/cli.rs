@@ -50,6 +50,23 @@ pub enum Commands {
         #[arg(long)]
         end: Option<String>,
     },
+    /// Save part of a song as a new song; the original stays as it is
+    Cut {
+        /// The song: a file name in the music folder, or a path
+        file: String,
+        /// Keep from here, for example 27 or 0:27.5
+        #[arg(long)]
+        start: String,
+        /// Keep until here (default: the end of the song)
+        #[arg(long)]
+        end: Option<String>,
+        /// Name of the new song (default: the song's name and the part kept)
+        #[arg(long)]
+        name: Option<String>,
+        /// Convert the audio when the file cannot be cut without it
+        #[arg(long)]
+        convert: bool,
+    },
     /// Play songs, or the whole folder, without the interface
     Play {
         /// Songs to play: file names in the music folder, or paths
@@ -156,6 +173,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("{}", p.file_name().unwrap_or_default().to_string_lossy());
             }
         }
+        Some(Commands::Cut {
+            file,
+            start,
+            end,
+            name,
+            convert,
+        }) => return cut(&settings, &file, &start, end.as_deref(), name, convert),
         Some(Commands::Info { url }) => {
             let tools = helpers()?;
             let info = downloads::look_up(&tools, &url, settings.sign_in.as_deref())
@@ -196,21 +220,28 @@ fn resolve(dir: &Path, f: &str) -> Result<PathBuf> {
     library::find(dir, f).map_err(|e| anyhow!(e))
 }
 
-/// The helper programs, fetched if needed with progress on stderr: one
-/// changing line on a terminal, a line per finished helper when piped.
+/// The helper programs, fetched if needed with progress on stderr.
 fn helpers() -> Result<tools::Tools> {
+    tools::prepare(
+        &store::data_dir().join("tools"),
+        &mut show_progress("The first download needs"),
+    )
+    .context("the helper programs could not be set up. Check the network, then try again")
+}
+
+/// Progress of helper downloads on stderr: one changing line on a
+/// terminal, a line per finished helper when piped. `why` starts the first
+/// line, as in "The first download needs yt-dlp and ffmpeg."
+fn show_progress(why: &str) -> impl FnMut(&[app::Helper]) + '_ {
     let tty = std::io::stderr().is_terminal();
     let mut told: Vec<String> = Vec::new();
     let mut intro = false;
     let mut last = String::new();
-    let r = tools::prepare(&store::data_dir().join("tools"), &mut |list| {
+    move |list| {
         if !intro {
             intro = true;
             let names: Vec<&str> = list.iter().map(|h| h.name.as_str()).collect();
-            eprintln!(
-                "The first download needs {}. This happens once.",
-                names.join(" and ")
-            );
+            eprintln!("{why} {}. This happens once.", names.join(" and "));
         }
         for h in list {
             if h.finished && !told.contains(&h.name) {
@@ -231,8 +262,63 @@ fn helpers() -> Result<tools::Tools> {
                 }
             }
         }
-    });
-    r.context("the helper programs could not be set up. Check the network, then try again")
+    }
+}
+
+/// `ytcut cut`: save part of a song as a new song.
+fn cut(
+    settings: &Settings,
+    file: &str,
+    start: &str,
+    end: Option<&str>,
+    name: Option<String>,
+    convert: bool,
+) -> Result<ExitCode> {
+    let path = resolve(&settings.library_dir, file)?;
+    let time = |s: &str| -> Result<f64> {
+        text::parse_time(s)
+            .map_err(|e| anyhow!(e))?
+            .ok_or_else(|| anyhow!("give a time, for example 1:30"))
+    };
+    let start = time(start)?;
+    let len = library::read_tags(&path).duration;
+    let end = match end {
+        Some(e) => time(e)?,
+        None => len.context("ytcut cannot tell how long this song is; give --end")?,
+    };
+    if end <= start {
+        bail!("End is before start.");
+    }
+    if end - start < app::MIN_CUT {
+        bail!("The part to keep must be at least one second long.");
+    }
+    if let Some(len) = len {
+        if end > len + 0.5 {
+            bail!("The song is only {} long.", text::time(len));
+        }
+    }
+    let ffmpeg = tools::get_ffmpeg(
+        &store::data_dir().join("tools"),
+        &mut show_progress("Cutting needs"),
+    )
+    .context("ffmpeg could not be fetched. Check the network, then try again")?;
+    match crate::native::cut::cut(&ffmpeg, &path, start, end, name.as_deref(), convert) {
+        Ok((path, _)) => {
+            println!("{}", path.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(crate::native::cut::Error::NeedsConversion) => {
+            eprintln!(
+                "ytcut: this file can only be cut by converting it, which loses a little quality. \
+                 Run the same command with --convert to do that."
+            );
+            Ok(ExitCode::FAILURE)
+        }
+        Err(crate::native::cut::Error::Failed(e)) => {
+            eprintln!("ytcut: {e}");
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 fn single_instance(data: &Path) -> std::io::Result<Option<std::fs::File>> {

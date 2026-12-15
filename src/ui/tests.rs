@@ -128,6 +128,19 @@ fn playing(w: u16, h: u16, named: &[(&str, &str, &str)], total: usize) -> App {
     app
 }
 
+/// The cut view on "Low Tide Radio": start marked at 0:27.0, end at
+/// 2:42.4, listening to the part at 1:08.
+fn cutting(mut app: App) -> App {
+    press(&mut app, Key::Char('c'));
+    update(&mut app, Msg::Position(27.0));
+    press(&mut app, Key::Char('i'));
+    update(&mut app, Msg::Position(162.4));
+    press(&mut app, Key::Char('o'));
+    press(&mut app, Key::Char(' '));
+    update(&mut app, Msg::Position(68.0));
+    app
+}
+
 fn screen(name: &str) -> App {
     match name {
         "library" => {
@@ -224,6 +237,10 @@ fn screen(name: &str) -> App {
                 );
             }
             app
+        }
+        "cut" | "small_cut" => {
+            let (w, h) = if name == "cut" { (100, 30) } else { (60, 16) };
+            cutting(playing(w, h, SONGS, 142))
         }
         "empty" => {
             let mut app = App::new(init(100, 30));
@@ -400,6 +417,13 @@ fn differences(name: &str, ans: &str) -> Vec<String> {
         .player
         .map(|p| (p.y + 1..p.y + 1 + p.wave_rows).collect())
         .unwrap_or_default();
+    // The cut view's waveform: markers must match, and the colour of every
+    // cell that has a block in both.
+    let cut_wave: Vec<u16> = match (&app.overlay, l.drawer) {
+        (crate::app::Overlay::Cut(_), Some((y, h))) if h >= 16 => (y + 3..y + 8).collect(),
+        (crate::app::Overlay::Cut(_), Some((y, _))) => (y + 2..y + 5).collect(),
+        _ => Vec::new(),
+    };
     let mut out = Vec::new();
     assert_eq!(want.len(), app.height as usize, "{name}: rows");
     for (y, row) in want.iter().enumerate() {
@@ -410,7 +434,13 @@ fn differences(name: &str, ans: &str) -> Vec<String> {
             let got = cell(&buf, x as u16, y);
             // Waveform heights come from the audio; blank cells only need
             // the right background.
-            let same = if wave.contains(&y) || (w.ch == ' ' && got.ch == ' ') {
+            let same = if cut_wave.contains(&y) && w.ch != '╱' && got.ch != '╱' {
+                if w.ch != ' ' && got.ch != ' ' {
+                    got.bg == w.bg && got.fg == w.fg
+                } else {
+                    got.bg == w.bg
+                }
+            } else if wave.contains(&y) || (w.ch == ' ' && got.ch == ' ') {
                 got.bg == w.bg
             } else {
                 got == *w
@@ -459,6 +489,8 @@ design! {
     looks_like_design_small_next: "small_next",
     looks_like_design_add: "add",
     looks_like_design_helpers: "helpers",
+    looks_like_design_cut: "cut",
+    looks_like_design_small_cut: "small_cut",
 }
 
 // ---------- snapshots of the main states at four sizes ----------
@@ -561,6 +593,7 @@ fn state(name: &str, w: u16, h: u16) -> App {
             typ(&mut app, "/ma");
             app
         }
+        "cut" => cutting(playing(w, h, SONGS, 142)),
         "settings" | "keys" | "rename" | "delete" | "add" => {
             let mut app = playing(w, h, SONGS, 142);
             let key = match name {
@@ -607,5 +640,6 @@ mod snapshot {
         rename,
         delete,
         add,
+        cut,
     }
 }

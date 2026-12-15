@@ -36,6 +36,27 @@ pub fn columns(peaks: &[f32], n: usize) -> Vec<f32> {
     out
 }
 
+/// `n` columns for the part `a` to `b` seconds of a song `len` long.
+pub fn part(peaks: &[f32], len: f64, a: f64, b: f64, n: usize) -> Vec<f32> {
+    if peaks.is_empty() || len <= 0.0 || b <= a {
+        return vec![0.0; n];
+    }
+    let at = |t: f64| {
+        ((t / len) * peaks.len() as f64)
+            .floor()
+            .clamp(0.0, peaks.len() as f64) as usize
+    };
+    let (i, j) = (at(a), at(b).max(at(a) + 1).min(peaks.len()));
+    let i = i.min(j.saturating_sub(1));
+    // A zoomed part has fewer peaks than columns: repeat each one.
+    let slice = &peaks[i..j];
+    if slice.len() >= n {
+        return columns(slice, n);
+    }
+    let wide: Vec<f32> = (0..n).map(|c| slice[c * slice.len() / n]).collect();
+    columns(&wide, n)
+}
+
 /// The block for row `r` (0 is the top) of a waveform `h` rows tall, or
 /// `None` where the column is lower than this row.
 pub fn block(v: f32, r: u16, h: u16) -> Option<char> {

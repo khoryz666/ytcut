@@ -74,6 +74,13 @@ fn drawer_height(overlay: &Overlay, h: u16) -> u16 {
                 12
             }
         }
+        Overlay::Cut(_) => {
+            if big {
+                16
+            } else {
+                9
+            }
+        }
         Overlay::Settings(_) => {
             if big {
                 16

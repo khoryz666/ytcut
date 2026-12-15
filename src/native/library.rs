@@ -168,6 +168,68 @@ pub fn write_cover(path: &Path, jpeg: Vec<u8>) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Copy every tag and picture of `src` to `dest`, a part cut from it, and
+/// title it `name`, or the original's title followed by "(label)".
+/// Returns the title.
+pub fn copy_tags(
+    src: &Path,
+    dest: &Path,
+    name: Option<&str>,
+    label: &str,
+) -> Result<String, String> {
+    let read = |path: &Path| -> Result<lofty::file::TaggedFile, String> {
+        Probe::open(path)
+            .map_err(|e| e.to_string())?
+            .guess_file_type()
+            .map_err(|e| e.to_string())?
+            .read()
+            .map_err(|e| e.to_string())
+    };
+    let original = read(src)?;
+    let mut file = read(dest)?;
+    let kind = file.primary_tag_type();
+    let mut tag = original
+        .tag(kind)
+        .or_else(|| original.primary_tag())
+        .or_else(|| original.first_tag())
+        .cloned()
+        .map(|t| {
+            // Tags of another kind keep what both kinds can hold.
+            if t.tag_type() == kind {
+                t
+            } else {
+                let mut n = Tag::new(kind);
+                for item in t.items() {
+                    n.insert(item.clone());
+                }
+                for pic in t.pictures() {
+                    n.push_picture(pic.clone());
+                }
+                n
+            }
+        })
+        .unwrap_or_else(|| Tag::new(kind));
+    let title = match name {
+        Some(n) => n.trim().to_string(),
+        None => {
+            let base = tag
+                .title()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    let stem = src.file_stem().unwrap_or_default().to_string_lossy();
+                    crate::text::name_from_file(&stem).0
+                });
+            format!("{base} ({label})")
+        }
+    };
+    tag.set_title(title.clone());
+    file.insert_tag(tag);
+    file.save_to_path(dest, WriteOptions::default())
+        .map_err(|e| e.to_string())?;
+    Ok(title)
+}
+
 /// `base.ext` in `dir`, or `base 2.ext`, `base 3.ext` if taken. Never an existing file.
 pub fn free_name(dir: &Path, base: &str, ext: &str, except: Option<&Path>) -> PathBuf {
     let mut n = 1;

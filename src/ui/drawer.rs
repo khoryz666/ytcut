@@ -5,7 +5,10 @@ use ratatui::style::Modifier;
 
 use super::theme::*;
 use super::{band, hints, put, right, st, M};
-use crate::app::{AddForm, App, Keep, Overlay, SettingsRow, ADD_END, ADD_START, SETTINGS_ROWS};
+use crate::app::{
+    AddForm, App, CutView, Keep, Marker, Overlay, SettingsRow, Stage, ADD_END, ADD_START,
+    SETTINGS_ROWS,
+};
 use crate::field::TextField;
 use crate::text::{self, fit, fit_end, width};
 
@@ -69,6 +72,7 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, y: u16, h: u16) {
         Overlay::Settings(form) => settings(app, buf, y, h, form.row, form.editing.as_ref()),
         Overlay::Add(form) if form.waiting.is_some() => helpers(app, buf, y, h, form),
         Overlay::Add(form) => add(app, buf, y, h, form),
+        Overlay::Cut(view) => cut(app, buf, y, h, view),
         Overlay::None | Overlay::Keys { .. } => {}
     }
 }
@@ -429,4 +433,186 @@ fn add(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
             ("Esc", "close"),
         ],
     );
+}
+
+/// The cut view, as in design/cut and design/small_cut.
+fn cut(app: &App, buf: &mut Buffer, y: u16, h: u16, view: &CutView) {
+    let w = app.width;
+    let big = h >= 16;
+    let n = w - 2 * M;
+    let bold = st(TEXT, SHEET).add_modifier(Modifier::BOLD);
+    // Cut  Title   Artist                keeps 2:15 of 3:32
+    put(buf, M, y + 1, "Cut", bold);
+    let keeps = text::time(view.end - view.start);
+    let keeps = if big {
+        format!("keeps {keeps} of {}", text::time(view.len))
+    } else {
+        format!("keeps {keeps}")
+    };
+    let keeps = if view.zoom {
+        format!("zoomed in, {keeps}")
+    } else {
+        keeps
+    };
+    let room = w.saturating_sub(M + 5 + M + width(&keeps) as u16 + 3) as usize;
+    let x = put(buf, M + 5, y + 1, &fit(&view.title, room), st(TEXT, SHEET));
+    if big && !view.artist.is_empty() {
+        let left = (M + 5 + room as u16).saturating_sub(x + 3) as usize;
+        if left > 3 {
+            put(
+                buf,
+                x + 3,
+                y + 1,
+                &fit(&view.artist, left),
+                st(MUTED, SHEET),
+            );
+        }
+    }
+    right(buf, w - M, y + 1, &keeps, st(TEXT, SHEET));
+
+    // The waveform, the markers and their times.
+    let rows: u16 = if big { 5 } else { 3 };
+    let top = if big { y + 3 } else { y + 2 };
+    let (a, b) = view.window(n);
+    let peaks = app
+        .peaks
+        .as_ref()
+        .filter(|(p, _)| *p == view.path)
+        .map(|(_, p)| super::wave::part(p, view.len, a, b, n as usize));
+    let at = |t: f64| ((t - a) / (b - a) * n as f64).round();
+    let col = |t: f64| at(t).clamp(0.0, (n - 1) as f64) as i32;
+    let (cs, ce) = (at(view.start), at(view.end));
+    let pc = at(view.position);
+    for i in 0..n {
+        let c = i as f64;
+        let fg = if c < cs || c >= ce {
+            DIM
+        } else if c < pc {
+            ACCENT
+        } else {
+            TEXT
+        };
+        for r in 0..rows {
+            let ch = match &peaks {
+                Some(p) => super::wave::block(p[i as usize], r, rows),
+                None => (r == rows - 1).then_some('▁'),
+            };
+            if let Some(ch) = ch {
+                buf[(M + i, top + r)].set_char(ch).set_style(st(fg, SHEET));
+            }
+        }
+    }
+    let mid = (rows / 2) as i32;
+    // A marker leans across the waveform with a gap on both sides.
+    let marker_x = |c: i32, r: u16| M as i32 + c + (mid - r as i32);
+    let markers = [(view.start, HEAD), (view.end, TAIL)];
+    let shown: Vec<(i32, ratatui::style::Color, f64)> = markers
+        .iter()
+        .filter(|(t, _)| *t >= a - 1e-9 && *t <= b + 1e-9)
+        .map(|&(t, fg)| (col(t), fg, t))
+        .collect();
+    for &(c, _, _) in &shown {
+        for r in 0..rows {
+            let x = marker_x(c, r);
+            for gap in [x - 1, x + 1] {
+                if gap >= 0 && (gap as u16) < w {
+                    buf[(gap as u16, top + r)]
+                        .set_char(' ')
+                        .set_style(st(TEXT, SHEET));
+                }
+            }
+        }
+    }
+    for &(c, fg, _) in &shown {
+        for r in 0..rows {
+            let x = marker_x(c, r);
+            if x >= 0 && (x as u16) < w {
+                buf[(x as u16, top + r)]
+                    .set_char('╱')
+                    .set_style(st(fg, SHEET));
+            }
+        }
+    }
+    let label_y = top + rows;
+    let mut next_free = 0u16;
+    for &(c, fg, t) in &shown {
+        let label = text::tenths(t);
+        let lw = width(&label) as u16;
+        let mut x = (M as i32 + c - 3).max(M as i32) as u16;
+        x = x.max(next_free).min(w.saturating_sub(M + lw));
+        let mut style = st(fg, SHEET).add_modifier(Modifier::BOLD);
+        let active = matches!(
+            (view.active, fg == HEAD),
+            (Marker::Start, true) | (Marker::End, false)
+        );
+        if active && view.zoom {
+            style = style.add_modifier(Modifier::UNDERLINED);
+        }
+        next_free = put(buf, x, label_y, &label, style) + 2;
+    }
+
+    // What to do next, or where saving stands.
+    let message = match view.stage {
+        Stage::NeedsFfmpeg => Some((
+            "Cutting needs ffmpeg, a helper program of about 80 MB.".to_string(),
+            TEXT,
+        )),
+        Stage::NeedsConversion => Some((
+            "This file can only be cut by converting it, which loses a little quality.".to_string(),
+            TEXT,
+        )),
+        Stage::Saving => Some((saving(app, view), MUTED)),
+        Stage::Marking => view.error.clone().map(|e| (e, TAIL)),
+    };
+    let keys: Vec<(&str, &str)> = match view.stage {
+        Stage::NeedsFfmpeg => vec![("Enter", "get ffmpeg and save"), ("Esc", "back")],
+        Stage::NeedsConversion => vec![("Enter", "convert and save"), ("Esc", "back")],
+        Stage::Saving => vec![("Esc", "close, keep saving")],
+        Stage::Marking if big => vec![
+            ("space", "listen"),
+            ("Enter", "save as new song"),
+            ("Esc", "close"),
+        ],
+        Stage::Marking => vec![("i o", "mark"), ("space", "listen"), ("Enter", "save")],
+    };
+    let room = (w - 2 * M) as usize;
+    if big {
+        match message {
+            Some((m, fg)) => {
+                put(buf, M, y + h - 4, &fit(&m, room), st(fg, SHEET));
+            }
+            None => {
+                let zoom = if view.zoom { "zoom out" } else { "zoom" };
+                hints(
+                    buf,
+                    y + h - 4,
+                    SHEET,
+                    &[
+                        ("i", "start here"),
+                        ("o", "end here"),
+                        ("← →", "nudge"),
+                        ("z", zoom),
+                    ],
+                );
+            }
+        }
+    } else if let Some((m, fg)) = message {
+        put(buf, M, y + h - 3, &fit(&m, room), st(fg, SHEET));
+    }
+    hints(buf, y + h - 2, SHEET, &keys);
+}
+
+/// "Saving Low Tide Radio (0.27-2.42)", or how far ffmpeg has come.
+fn saving(app: &App, view: &CutView) -> String {
+    match app.helpers.iter().find(|h| h.name == "ffmpeg") {
+        Some(h) if !h.finished => match h.total {
+            Some(t) => format!(
+                "Getting ffmpeg, {} of {}",
+                megabytes(h.done),
+                megabytes_unit(t)
+            ),
+            None => "Getting ffmpeg".to_string(),
+        },
+        _ => format!("Saving {} ({})", view.title, view.label()),
+    }
 }

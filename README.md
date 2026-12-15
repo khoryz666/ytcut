@@ -43,6 +43,7 @@ Run `ytcut` to open the player. It lists the songs in your Music folder; press `
 | `/` | search |
 | `a` | add from YouTube (pasting a link does the same) |
 | `e` | play next |
+| `c` | cut part of the selected song |
 | `R` / `d` | rename / delete |
 | `X` | stop a download |
 | `Tab` | show what is next |
@@ -60,6 +61,12 @@ The first download fetches two or three helper programs (yt-dlp, ffmpeg and deno
 
 **Quality.** YouTube usually offers the audio as AAC, and ytcut keeps that stream as it is, without converting it, also when keeping a part. A part is cut without converting too, so its start and end land within one AAC frame of the times typed: in tests, 10 to 23 ms early in ytcut's own player, and exact in players that read the MP4 edit list, such as ffmpeg-based ones. Only a video that has no AAC stream, which offers Opus alone, is converted to AAC at the highest quality setting.
 
+### Cutting a song you already have
+
+Select a song and press `c`. It starts playing, and its waveform fills the drawer. Press `i` where the part you want starts and `o` where it ends, while you listen. `←` `→` nudge the marker in use by a second (`Tab` switches marker) and play what is around it: from a start, or the last second and a half up to an end. `z` zooms in to tenths of a second, `space` plays the whole part, and `Enter` saves it as a new song, `Artist - Title (1.30-2.42).m4a`, next to the original, which stays as it is. `Esc` goes back to what was playing.
+
+Cutting needs ffmpeg; if it is missing, ytcut offers to fetch it (about 80 MB). m4a, mp3 and ogg are cut without converting, flac and wav are written again losslessly; for any other format ytcut asks before converting. The same works without the interface: `ytcut cut "Artist - Title.m4a" --start 1:30 --end 2:42`.
+
 ### Quick commands (no interface)
 
 ```
@@ -67,6 +74,7 @@ ytcut add  <URL> [--name N] [--start 1:30] [--end 2:00]   # download audio
 ytcut play [FILES...] [--shuffle] [--repeat] [--background]   # play files or the library; --background detaches
 ytcut list [DIR]                                              # list the library
 ytcut info <URL>                                              # title + duration
+ytcut cut  <NAME> --start 1:30 [--end 2:42] [--name N]        # save part of a song as a new song
 ytcut rm <NAME>                                               # delete
 ytcut stop                                                    # stop the background player
 ytcut update [VERSION]                                        # update yt-dlp + self

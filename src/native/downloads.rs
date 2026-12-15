@@ -551,7 +551,7 @@ fn cover(dir: &Path) -> Option<Vec<u8>> {
 }
 
 /// Rename, or copy when the folders are on different disks. Never overwrites.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => return fs::remove_file(from),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
@@ -574,6 +574,13 @@ enum Cmd {
     LookUp(String),
     Start(DownloadRequest),
     Cancel(u32),
+    Cut {
+        path: PathBuf,
+        start: f64,
+        end: f64,
+        fetch: bool,
+        convert: bool,
+    },
     Settings {
         dir: PathBuf,
         browser: Option<String>,
@@ -603,6 +610,16 @@ impl Downloads {
     }
     pub fn cancel(&self, id: u32) {
         let _ = self.tx.send(Cmd::Cancel(id));
+    }
+    /// Save part of a song as a new song; see `native::cut`.
+    pub fn cut(&self, path: PathBuf, start: f64, end: f64, fetch: bool, convert: bool) {
+        let _ = self.tx.send(Cmd::Cut {
+            path,
+            start,
+            end,
+            fetch,
+            convert,
+        });
     }
     pub fn settings(&self, dir: PathBuf, browser: Option<String>) {
         let _ = self.tx.send(Cmd::Settings { dir, browser });
@@ -636,7 +653,7 @@ fn manage(
         });
     }
     let get_tools = {
-        let (tools, out) = (tools.clone(), out.clone());
+        let (tools, out, tools_dir) = (tools.clone(), out.clone(), tools_dir.clone());
         move || -> Result<Tools, String> {
             let mut t = tools.lock().unwrap();
             if let Some(found) = &*t {
@@ -691,6 +708,19 @@ fn manage(
                 });
             }
             Some(Cmd::Start(req)) => waiting.push_back(req),
+            Some(Cmd::Cut {
+                path,
+                start,
+                end,
+                fetch,
+                convert,
+            }) => {
+                let (tools, out, tools_dir) = (tools.clone(), out.clone(), tools_dir.clone());
+                thread::spawn(move || {
+                    let msg = cut_song(&tools, &tools_dir, &out, &path, start, end, fetch, convert);
+                    let _ = out.send(msg);
+                });
+            }
             Some(Cmd::Cancel(id)) => {
                 waiting.retain(|r| r.id != id);
                 if let Some((_, c)) = running.iter().find(|(r, _)| *r == id) {
@@ -732,6 +762,51 @@ fn manage(
                 let _ = done.send(Done::Finished(id));
             });
         }
+    }
+}
+
+/// Find ffmpeg, or fetch it when allowed, and cut the song.
+#[allow(clippy::too_many_arguments)] // what to cut, and how
+fn cut_song(
+    tools: &Mutex<Option<Tools>>,
+    tools_dir: &Path,
+    out: &Sender<Msg>,
+    path: &Path,
+    start: f64,
+    end: f64,
+    fetch: bool,
+    convert: bool,
+) -> Msg {
+    let ffmpeg = {
+        // Holding the lock keeps a download from fetching ffmpeg at the
+        // same moment.
+        let t = tools.lock().unwrap();
+        match t.as_ref().map(|t| t.ffmpeg.clone()).filter(|p| p.is_file()) {
+            Some(p) => p,
+            None => match tools::ffmpeg(tools_dir) {
+                Some(p) => p,
+                None if !fetch => return Msg::CutNeedsFfmpeg,
+                None => {
+                    let r = tools::get_ffmpeg(tools_dir, &mut |list| {
+                        let _ = out.send(Msg::Helpers(list.to_vec()));
+                    });
+                    let _ = out.send(Msg::Helpers(Vec::new()));
+                    match r {
+                        Ok(p) => p,
+                        Err(e) => {
+                            return Msg::CutFailed(format!(
+                                "ffmpeg could not be fetched: {e:#}. Check the network, then try again."
+                            ))
+                        }
+                    }
+                }
+            },
+        }
+    };
+    match super::cut::cut(&ffmpeg, path, start, end, None, convert) {
+        Ok((path, title)) => Msg::CutSaved { path, title },
+        Err(super::cut::Error::NeedsConversion) => Msg::CutNeedsConversion,
+        Err(super::cut::Error::Failed(reason)) => Msg::CutFailed(reason),
     }
 }
 

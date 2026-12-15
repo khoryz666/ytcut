@@ -5,6 +5,7 @@
 pub mod audio;
 pub mod background;
 pub mod cli;
+pub mod cut;
 pub mod downloads;
 pub mod library;
 pub mod peaks;
@@ -56,6 +57,14 @@ impl Outside {
         for fx in effects {
             match fx {
                 Effect::Play { path, from } => self.audio.play(path, from),
+                Effect::Listen { path, from, until } => self.audio.listen(path, from, until),
+                Effect::SaveCut {
+                    path,
+                    start,
+                    end,
+                    fetch,
+                    convert,
+                } => self.downloads.cut(path, start, end, fetch, convert),
                 Effect::Pause => self.audio.pause(),
                 Effect::Resume => self.audio.resume(),
                 Effect::Stop => self.audio.stop(),

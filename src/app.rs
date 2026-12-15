@@ -13,6 +13,9 @@ use crate::queue::{Back, Id, Queue, Repeat, Source};
 use crate::text;
 use crate::ui;
 
+mod cut;
+pub use cut::{range_label, CutView, Marker, Stage, END_PREVIEW, MIN_CUT};
+
 /// Seconds a notice stays: information, then errors.
 const INFO_SECS: f64 = 4.0;
 const ERROR_SECS: f64 = 10.0;
@@ -289,6 +292,8 @@ pub enum Overlay {
     StopDownload {
         id: u32,
     },
+    /// Cutting a song by ear.
+    Cut(CutView),
 }
 
 impl Overlay {
@@ -373,6 +378,16 @@ pub enum Msg {
         title: String,
     },
     SettingsSaved(Settings),
+    /// A cut was saved as a new song.
+    CutSaved {
+        path: PathBuf,
+        title: String,
+    },
+    CutFailed(String),
+    /// Cutting needs ffmpeg, which is not there yet.
+    CutNeedsFfmpeg,
+    /// This file can only be cut by converting it.
+    CutNeedsConversion,
     /// Something outside failed in a way the person can act on.
     Error(String),
 }
@@ -382,6 +397,13 @@ pub enum Effect {
     Play {
         path: PathBuf,
         from: f64,
+    },
+    /// Play part of a song in the cut view: from `from`, stopping at
+    /// `until`. Positions are reported from the start of the song.
+    Listen {
+        path: PathBuf,
+        from: f64,
+        until: Option<f64>,
     },
     Pause,
     Resume,
@@ -397,6 +419,15 @@ pub enum Effect {
     LoadPeaks(PathBuf),
     ScanLibrary(PathBuf),
     LookUpLink(String),
+    /// Save `start` to `end` of a song as a new file. `fetch` gets ffmpeg
+    /// first if it is missing; `convert` allows converting the audio.
+    SaveCut {
+        path: PathBuf,
+        start: f64,
+        end: f64,
+        fetch: bool,
+        convert: bool,
+    },
     StartDownload(DownloadRequest),
     CancelDownload(u32),
     DeleteFile(PathBuf),
@@ -758,6 +789,7 @@ impl App {
             Overlay::Settings(form) => self.settings_key(form, press, fx),
             Overlay::Keys { scroll } => keys_page_key(scroll, press),
             Overlay::StopDownload { id } => self.stop_download_key(id, press, fx),
+            Overlay::Cut(view) => self.cut_key(view, press, fx),
             Overlay::QuitWhileDownloading => match press.key {
                 Key::Char('y') | Key::Char('q') => {
                     fx.push(Effect::Quit(self.saved_state()));
@@ -852,11 +884,7 @@ impl App {
                 self.overlay = Overlay::Search;
             }
             Action::Add => self.open_add(),
-            Action::Cut => {
-                if self.selected_song().is_some() {
-                    self.notify("Cutting songs in the library comes in a later version.");
-                }
-            }
+            Action::Cut => self.open_cut(fx),
             Action::PlayNext => {
                 if let Some(id) = self.visible.get(self.selected).copied() {
                     if let Some(song) = self.song(id) {
@@ -967,9 +995,15 @@ impl App {
         if info.id.is_empty() || form.keep() != Keep::Whole {
             return None;
         }
+        // A cut from the same video carries its link too; only a song of
+        // about the video's length counts as the whole video.
+        let whole = |s: &Song| match (s.duration, info.duration) {
+            (Some(a), Some(b)) => (a - b).abs() < 3.0,
+            _ => true,
+        };
         self.songs
             .iter()
-            .find(|s| s.video_id.as_deref() == Some(info.id.as_str()))
+            .find(|s| s.video_id.as_deref() == Some(info.id.as_str()) && whole(s))
             .map(|s| s.id)
     }
 
@@ -1360,6 +1394,35 @@ impl App {
         }
     }
 
+    /// Put a new file in the list at once, so that Enter can play it; the
+    /// folder scan that follows keeps its id.
+    fn add_file(&mut self, path: PathBuf) -> Id {
+        if let Some(s) = self.songs.iter().find(|s| s.path == path) {
+            return s.id;
+        }
+        let song_id = self.next_id;
+        self.next_id += 1;
+        let song = Song::new(song_id, path.clone());
+        let pos = self
+            .songs
+            .iter()
+            .position(|s| sort_key(&s.path) > sort_key(&path))
+            .unwrap_or(self.songs.len());
+        self.songs.insert(pos, song);
+        self.index = self
+            .songs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        let keep = self.visible.get(self.selected).copied();
+        self.refilter();
+        if let Some(k) = keep {
+            self.select_id(k);
+        }
+        song_id
+    }
+
     fn job_done(&mut self, id: u32, path: PathBuf, fx: &mut Vec<Effect>) {
         let selected_then = self.jobs_selected.remove(&id).flatten();
         self.jobs.retain(|j| j.id != id);
@@ -1367,30 +1430,9 @@ impl App {
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // Add the song now so that Enter can play it; the folder scan that
-        // follows keeps its id.
         if !self.songs.iter().any(|s| s.path == path) {
-            let song_id = self.next_id;
-            self.next_id += 1;
-            let song = Song::new(song_id, path.clone());
-            let title = song.title.clone();
-            let pos = self
-                .songs
-                .iter()
-                .position(|s| sort_key(&s.path) > sort_key(&path))
-                .unwrap_or(self.songs.len());
-            self.songs.insert(pos, song);
-            self.index = self
-                .songs
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (s.id, i))
-                .collect();
-            let keep = self.visible.get(self.selected).copied();
-            self.refilter();
-            if let Some(k) = keep {
-                self.select_id(k);
-            }
+            let song_id = self.add_file(path);
+            let title = self.song(song_id).map(|s| s.title.clone()).unwrap_or(name);
             if self.visible.get(self.selected).copied() == selected_then || self.visible.len() == 1
             {
                 self.select_id(song_id);
@@ -1507,6 +1549,33 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::Library { dir, files } => app.library(dir, files, &mut fx),
         Msg::Tags(tags) => app.tags(tags),
+        Msg::Started { path, duration } if matches!(&app.overlay, Overlay::Cut(v) if v.path == path) =>
+        {
+            if let (Overlay::Cut(v), Some(d)) = (&mut app.overlay, duration) {
+                if d > 0.0 && (d - v.len).abs() > 0.5 {
+                    v.len = d;
+                    v.end = v.end.min(d);
+                    v.start = v.start.min((d - MIN_CUT).max(0.0));
+                }
+            }
+            app.no_device = None;
+        }
+        Msg::Position(p) if matches!(app.overlay, Overlay::Cut(_)) => {
+            if let Overlay::Cut(v) = &mut app.overlay {
+                v.position = p;
+            }
+        }
+        Msg::Ended if matches!(app.overlay, Overlay::Cut(_)) => {
+            if let Overlay::Cut(v) = &mut app.overlay {
+                v.playing = false;
+            }
+        }
+        Msg::PlayFailed { path, reason } if matches!(&app.overlay, Overlay::Cut(v) if v.path == path) => {
+            if let Overlay::Cut(view) = std::mem::replace(&mut app.overlay, Overlay::None) {
+                app.close_cut(&view, &mut fx);
+                app.warn(format!("Could not play {}: {reason}.", view.title));
+            }
+        }
         Msg::Started { path, duration } => {
             if app.current().is_some_and(|s| s.path == path) {
                 app.failures = 0;
@@ -1669,6 +1738,10 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 app.notify(format!("Reading {}.", app.settings.library_label));
             }
         }
+        Msg::CutSaved { path, title } => app.cut_saved(path, title, &mut fx),
+        Msg::CutFailed(reason) => app.cut_stopped(Stage::Marking, Some(reason)),
+        Msg::CutNeedsFfmpeg => app.cut_stopped(Stage::NeedsFfmpeg, None),
+        Msg::CutNeedsConversion => app.cut_stopped(Stage::NeedsConversion, None),
         Msg::Error(text) => app.warn(text),
     }
     app.scroll();

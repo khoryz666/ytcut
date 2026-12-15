@@ -1,5 +1,6 @@
-//! Waveform peaks: decode a song on a worker thread, reduce it to 1,000
-//! values, and keep them in the cache folder.
+//! Waveform peaks: decode a song on a worker thread, reduce it to 4,000
+//! values, and keep them in the cache folder. 4,000 is enough for the cut
+//! view's zoom to show tenths of a second in songs up to about seven minutes.
 
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -12,7 +13,9 @@ use rodio::Source;
 
 use crate::app::Msg;
 
-pub const COUNT: usize = 1000;
+pub const COUNT: usize = 4000;
+/// Long songs are sampled at this many places, each filling several peaks.
+const SAMPLED: usize = 1000;
 /// Songs longer than this are sampled instead of decoded whole.
 const LONG: f64 = 20.0 * 60.0;
 const CACHE_LIMIT: u64 = 50 * 1024 * 1024;
@@ -113,7 +116,7 @@ fn trim(dir: &Path) {
     }
 }
 
-/// The loudest sample in each of 1,000 equal parts of the song, 0 to 1.
+/// The loudest sample in each of `COUNT` equal parts of the song, 0 to 1.
 pub fn compute(path: &Path) -> Option<Vec<f32>> {
     let mut dec = crate::native::audio::decoder(path).ok()?;
     let rate = dec.sample_rate().get() as f64 * dec.channels().get() as f64;
@@ -124,12 +127,14 @@ pub fn compute(path: &Path) -> Option<Vec<f32>> {
             // Seek to each part and read a moment of it.
             let started = Instant::now();
             let take = (rate * 0.05) as usize;
-            for (i, p) in peaks.iter_mut().enumerate() {
-                let at = len * i as f64 / COUNT as f64;
+            let per = COUNT / SAMPLED;
+            for (i, part) in peaks.chunks_mut(per).enumerate() {
+                let at = len * i as f64 / SAMPLED as f64;
                 if dec.try_seek(Duration::from_secs_f64(at)).is_err() {
                     return None;
                 }
-                *p = dec.by_ref().take(take).fold(0f32, |m, s| m.max(s.abs()));
+                let v = dec.by_ref().take(take).fold(0f32, |m, s| m.max(s.abs()));
+                part.fill(v);
                 if started.elapsed() > Duration::from_secs(2) {
                     break;
                 }

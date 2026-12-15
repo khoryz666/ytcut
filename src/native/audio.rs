@@ -15,13 +15,25 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use crate::app::Msg;
 
 enum Cmd {
-    Play { path: PathBuf, from: f64 },
+    Play {
+        path: PathBuf,
+        from: f64,
+    },
+    /// Play from `from` and stop at `until`, to the sample.
+    Part {
+        path: PathBuf,
+        from: f64,
+        until: Option<f64>,
+    },
     Pause,
     Resume,
     Stop,
     Seek(f64),
     Volume(f32),
-    Reopen { path: PathBuf, from: f64 },
+    Reopen {
+        path: PathBuf,
+        from: f64,
+    },
 }
 
 /// A handle to the playback thread. Dropping it stops playback.
@@ -42,6 +54,10 @@ impl Audio {
 
     pub fn play(&self, path: PathBuf, from: f64) {
         let _ = self.tx.send(Cmd::Play { path, from });
+    }
+    /// Play part of a song: from `from`, stopping at `until`.
+    pub fn listen(&self, path: PathBuf, from: f64, until: Option<f64>) {
+        let _ = self.tx.send(Cmd::Part { path, from, until });
     }
     pub fn pause(&self) {
         let _ = self.tx.send(Cmd::Pause);
@@ -90,6 +106,9 @@ struct Engine {
     loaded: bool,
     paused: bool,
     last_position: f64,
+    /// Where the player's own clock starts in the song: a part is cut from
+    /// the decoder before playing, so its clock starts at zero.
+    offset: f64,
 }
 
 impl Engine {
@@ -104,6 +123,7 @@ impl Engine {
             loaded: false,
             paused: false,
             last_position: -1.0,
+            offset: 0.0,
         };
         if let Err(reason) = e.open() {
             let _ = e.out.send(Msg::NoDevice(reason));
@@ -153,11 +173,12 @@ impl Engine {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Play { path, from } => self.play(&path, from),
+            Cmd::Play { path, from } => self.play(&path, from, None),
+            Cmd::Part { path, from, until } => self.play(&path, from, Some(until)),
             Cmd::Reopen { path, from } => {
                 self.device = None;
                 match self.open() {
-                    Ok(()) => self.play(&path, from),
+                    Ok(()) => self.play(&path, from, None),
                     Err(reason) => {
                         let _ = self.out.send(Msg::NoDevice(reason));
                     }
@@ -172,7 +193,7 @@ impl Engine {
             }
             Cmd::Resume => {
                 if let (Some(from), Some(path)) = (self.parked.take(), self.path.clone()) {
-                    self.play(&path, from);
+                    self.play(&path, from, None);
                     return;
                 }
                 if let Some(d) = &self.device {
@@ -195,7 +216,9 @@ impl Engine {
                     *p = to;
                     let _ = self.out.send(Msg::Position(to));
                 } else if let Some(d) = &self.device {
-                    let _ = d.player.try_seek(Duration::from_secs_f64(to));
+                    let _ = d
+                        .player
+                        .try_seek(Duration::from_secs_f64((to - self.offset).max(0.0)));
                     self.report_position(true);
                 }
             }
@@ -208,7 +231,9 @@ impl Engine {
         }
     }
 
-    fn play(&mut self, path: &Path, from: f64) {
+    /// Play `path` from `from`. With `part`, the decoder itself starts at
+    /// `from` and ends at the given time, so the end is exact.
+    fn play(&mut self, path: &Path, from: f64, part: Option<Option<f64>>) {
         if self.device.is_none() {
             if let Err(reason) = self.open() {
                 let _ = self.out.send(Msg::NoDevice(reason));
@@ -222,13 +247,32 @@ impl Engine {
         self.path = Some(path.to_path_buf());
         self.idle_since = None;
         match open_decoder(path) {
-            Ok(decoder) => {
+            Ok(mut decoder) => {
                 let duration = decoder.total_duration().map(|d| d.as_secs_f64());
-                d.player.append(decoder);
-                if from > 0.0 {
-                    let _ = d.player.try_seek(Duration::from_secs_f64(from));
+                let mut offset = 0.0;
+                match part {
+                    Some(until) => {
+                        let start = Duration::from_secs_f64(from.max(0.0));
+                        if decoder.try_seek(start).is_ok() {
+                            offset = from.max(0.0);
+                        }
+                        let rest = until.map(|u| (u - offset).max(0.0));
+                        match rest {
+                            Some(r) => d
+                                .player
+                                .append(decoder.take_duration(Duration::from_secs_f64(r))),
+                            None => d.player.append(decoder),
+                        }
+                    }
+                    None => {
+                        d.player.append(decoder);
+                        if from > 0.0 {
+                            let _ = d.player.try_seek(Duration::from_secs_f64(from));
+                        }
+                    }
                 }
                 d.player.play();
+                self.offset = offset;
                 self.loaded = true;
                 self.paused = false;
                 self.last_position = -1.0;
@@ -249,7 +293,7 @@ impl Engine {
 
     fn report_position(&mut self, force: bool) {
         let Some(d) = &self.device else { return };
-        let p = d.player.get_pos().as_secs_f64();
+        let p = d.player.get_pos().as_secs_f64() + self.offset;
         if force || (p - self.last_position).abs() >= 0.2 {
             self.last_position = p;
             let _ = self.out.send(Msg::Position(p));
@@ -288,7 +332,7 @@ impl Engine {
             return;
         }
         if self.loaded && self.paused {
-            self.parked = Some(d.player.get_pos().as_secs_f64());
+            self.parked = Some(d.player.get_pos().as_secs_f64() + self.offset);
         }
         self.loaded = false;
         self.device = None;
