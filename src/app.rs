@@ -27,6 +27,8 @@ pub struct Song {
     pub title: String,
     pub artist: String,
     pub duration: Option<f64>,
+    /// The YouTube video this song was downloaded from, from its comment tag.
+    pub video_id: Option<String>,
     /// Folded title, artist and file name, for search.
     search: String,
 }
@@ -41,6 +43,7 @@ impl Song {
             title,
             artist,
             duration: None,
+            video_id: None,
             search: String::new(),
         };
         s.refresh_search();
@@ -70,6 +73,7 @@ pub struct Tags {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub duration: Option<f64>,
+    pub video_id: Option<String>,
 }
 
 /// What survives a restart, kept apart from settings.
@@ -153,12 +157,26 @@ pub struct DownloadRequest {
 }
 
 /// What a link lookup found.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinkInfo {
     pub url: String,
+    pub id: String,
     pub title: String,
     pub channel: String,
     pub duration: Option<f64>,
+    /// A start time given in the link with `t=`.
+    pub start: Option<f64>,
+    /// Something to tell about the link, such as a playlist being skipped.
+    pub note: Option<String>,
+}
+
+/// A helper program being fetched before the first download.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Helper {
+    pub name: String,
+    pub done: u64,
+    pub total: Option<u64>,
+    pub finished: bool,
 }
 
 pub const ADD_LINK: usize = 0;
@@ -176,6 +194,9 @@ pub struct AddForm {
     /// The link last sent for a lookup, so that each link is looked up once.
     looked_up: String,
     pub error: Option<String>,
+    /// Enter was pressed before the helper programs were ready: the drawer
+    /// stays to show them, for this download.
+    pub waiting: Option<u32>,
 }
 
 /// The kept part, as the add drawer shows it.
@@ -252,11 +273,22 @@ pub enum Overlay {
     None,
     Search,
     Add(AddForm),
-    Rename { id: Id, field: TextField },
-    Delete { id: Id },
+    Rename {
+        id: Id,
+        field: TextField,
+    },
+    Delete {
+        id: Id,
+    },
     Settings(SettingsForm),
-    Keys { scroll: u16 },
+    Keys {
+        scroll: u16,
+    },
     QuitWhileDownloading,
+    /// Asks whether to stop this download.
+    StopDownload {
+        id: u32,
+    },
 }
 
 impl Overlay {
@@ -317,6 +349,10 @@ pub enum Msg {
         url: String,
         reason: String,
     },
+    /// Helper programs are being fetched.
+    Helpers(Vec<Helper>),
+    /// The helper programs work; downloads can start.
+    ToolsReady,
     JobStarted(u32),
     JobProgress {
         id: u32,
@@ -409,6 +445,10 @@ pub struct App {
     peaks_asked: Option<PathBuf>,
     pub jobs: Vec<Job>,
     next_job: u32,
+    /// The helper programs were found or fetched in this session.
+    pub tools_ready: bool,
+    /// Helper programs being fetched, for the add drawer.
+    pub helpers: Vec<Helper>,
     pub notice: Option<Notice>,
     pub overlay: Overlay,
     /// Songs that failed in a row, to stop when every one fails.
@@ -457,6 +497,8 @@ impl App {
             peaks_asked: None,
             jobs: Vec::new(),
             next_job: 1,
+            tools_ready: false,
+            helpers: Vec::new(),
             notice: None,
             overlay: Overlay::None,
             failures: 0,
@@ -715,6 +757,7 @@ impl App {
             Overlay::Delete { id } => self.delete_key(id, press, fx),
             Overlay::Settings(form) => self.settings_key(form, press, fx),
             Overlay::Keys { scroll } => keys_page_key(scroll, press),
+            Overlay::StopDownload { id } => self.stop_download_key(id, press, fx),
             Overlay::QuitWhileDownloading => match press.key {
                 Key::Char('y') | Key::Char('q') => {
                     fx.push(Effect::Quit(self.saved_state()));
@@ -880,6 +923,10 @@ impl App {
                 }
             }
             Action::Refresh => fx.push(Effect::ScanLibrary(self.settings.library_dir.clone())),
+            Action::StopDownload => match self.jobs.last() {
+                Some(job) => self.overlay = Overlay::StopDownload { id: job.id },
+                None => self.notify("Nothing is downloading."),
+            },
         }
     }
 
@@ -914,7 +961,44 @@ impl App {
         self.overlay = Overlay::Add(AddForm::default());
     }
 
+    /// The song already in the library that this link was downloaded from.
+    pub fn already_added(&self, form: &AddForm) -> Option<Id> {
+        let info = form.info.as_ref()?;
+        if info.id.is_empty() || form.keep() != Keep::Whole {
+            return None;
+        }
+        self.songs
+            .iter()
+            .find(|s| s.video_id.as_deref() == Some(info.id.as_str()))
+            .map(|s| s.id)
+    }
+
+    fn stop_download_key(&mut self, id: u32, press: KeyPress, fx: &mut Vec<Effect>) -> Overlay {
+        match press.key {
+            Key::Char('y') => {
+                fx.push(Effect::CancelDownload(id));
+                Overlay::None
+            }
+            Key::Tab => {
+                let at = self.jobs.iter().position(|j| j.id == id).unwrap_or(0);
+                match self.jobs.get((at + 1) % self.jobs.len().max(1)) {
+                    Some(j) => Overlay::StopDownload { id: j.id },
+                    None => Overlay::None,
+                }
+            }
+            _ => Overlay::None,
+        }
+    }
+
     fn add_key(&mut self, mut form: AddForm, press: KeyPress, fx: &mut Vec<Effect>) -> Overlay {
+        if form.waiting.is_some() {
+            // Only closing is possible while the helpers arrive; the
+            // download goes on either way.
+            return match press.key {
+                Key::Esc | Key::Enter => Overlay::None,
+                _ => Overlay::Add(form),
+            };
+        }
         match press.key {
             Key::Esc => return Overlay::None,
             Key::Tab | Key::Down => form.focus = (form.focus + 1) % 5,
@@ -934,6 +1018,11 @@ impl App {
                     Keep::Whole => (None, None),
                     Keep::Part { start, end } => ((start > 0.0).then_some(start), end),
                 };
+                if let Some(song) = self.already_added(&form) {
+                    self.select_id(song);
+                    self.play_here(fx);
+                    return Overlay::None;
+                }
                 let info = form.info.as_ref().filter(|i| i.url == url);
                 let title = non_empty(&form.fields[ADD_TITLE].text)
                     .or_else(|| info.map(|i| i.title.clone()))
@@ -964,6 +1053,10 @@ impl App {
                     start,
                     end,
                 }));
+                if !self.tools_ready {
+                    form.waiting = Some(id);
+                    return Overlay::Add(form);
+                }
                 return Overlay::None;
             }
             _ => {
@@ -1257,6 +1350,9 @@ impl App {
             if t.duration.is_some() {
                 s.duration = t.duration;
             }
+            if t.video_id.is_some() {
+                s.video_id = t.video_id.clone();
+            }
             s.refresh_search();
         }
         if !self.search.text.is_empty() {
@@ -1477,6 +1573,11 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                     if form.fields[ADD_ARTIST].text.is_empty() {
                         form.fields[ADD_ARTIST] = TextField::new(&info.channel);
                     }
+                    if let Some(start) = info.start {
+                        if form.fields[ADD_START].text.is_empty() {
+                            form.fields[ADD_START] = TextField::new(&text::time(start));
+                        }
+                    }
                     form.info = Some(info);
                 }
             }
@@ -1486,6 +1587,14 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 if form.fields[ADD_LINK].text.trim() == url {
                     form.error = Some(reason);
                 }
+            }
+        }
+        Msg::Helpers(list) => app.helpers = list,
+        Msg::ToolsReady => {
+            app.tools_ready = true;
+            app.helpers.clear();
+            if matches!(&app.overlay, Overlay::Add(f) if f.waiting.is_some()) {
+                app.overlay = Overlay::None;
             }
         }
         Msg::JobStarted(id) => {
@@ -1503,6 +1612,13 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::JobDone { id, path } => app.job_done(id, path, &mut fx),
         Msg::JobFailed { id, message } => {
+            if matches!(&app.overlay, Overlay::Add(f) if f.waiting == Some(id)) {
+                app.overlay = Overlay::None;
+            }
+            if matches!(app.overlay, Overlay::StopDownload { id: s } if s == id) {
+                app.overlay = Overlay::None;
+            }
+            app.helpers.clear();
             app.jobs.retain(|j| j.id != id);
             app.jobs_selected.remove(&id);
             app.warn(message);

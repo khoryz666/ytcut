@@ -346,6 +346,7 @@ fn no_device_at_start_still_shows_the_songs() {
 #[test]
 fn pasting_a_link_opens_the_add_drawer_and_enter_downloads() {
     let mut app = app_with(1);
+    update(&mut app, Msg::ToolsReady);
     let fx = update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
     assert_eq!(
         fx,
@@ -358,6 +359,7 @@ fn pasting_a_link_opens_the_add_drawer_and_enter_downloads() {
             title: "Kopi".into(),
             channel: "Static".into(),
             duration: Some(223.0),
+            ..Default::default()
         }),
     );
     typ(&mut app, "1:30");
@@ -513,4 +515,134 @@ fn search_keeps_the_playing_song_selected_and_esc_keeps_the_song_found() {
         app.song(app.visible[app.selected]).unwrap().title,
         "Song 10"
     );
+}
+
+#[test]
+fn the_first_download_shows_the_helpers_and_the_drawer_closes_when_they_are_ready() {
+    let mut app = app_with(1);
+    update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
+    let fx = press(&mut app, Key::Enter);
+    assert!(matches!(fx[..], [Effect::StartDownload(_)]));
+    assert!(matches!(&app.overlay, Overlay::Add(f) if f.waiting == Some(1)));
+    // Typing does nothing while waiting; the download already started.
+    assert!(typ(&mut app, "x").is_empty());
+    assert!(matches!(&app.overlay, Overlay::Add(f) if f.waiting == Some(1)));
+    update(
+        &mut app,
+        Msg::Helpers(vec![Helper {
+            name: "yt-dlp".into(),
+            done: 1,
+            total: Some(2),
+            finished: false,
+        }]),
+    );
+    assert_eq!(app.helpers.len(), 1);
+    update(&mut app, Msg::ToolsReady);
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.helpers.is_empty());
+    // Later downloads close the drawer at once.
+    update(&mut app, Msg::Paste("https://youtu.be/bbbbbbbbbbb".into()));
+    press(&mut app, Key::Enter);
+    assert_eq!(app.overlay, Overlay::None);
+    assert_eq!(app.jobs.len(), 2);
+}
+
+#[test]
+fn helpers_that_fail_close_the_drawer_and_say_why() {
+    let mut app = app_with(1);
+    update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
+    press(&mut app, Key::Enter);
+    update(
+        &mut app,
+        Msg::JobFailed {
+            id: 1,
+            message: "The helper programs could not be set up.".into(),
+        },
+    );
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.jobs.is_empty());
+}
+
+#[test]
+fn a_link_already_in_the_library_plays_instead_of_downloading() {
+    let mut app = app_with(3);
+    let path = app.songs[2].path.clone();
+    update(
+        &mut app,
+        Msg::Tags(vec![Tags {
+            path,
+            title: Some("Kopi".into()),
+            video_id: Some("abcdefghijk".into()),
+            ..Default::default()
+        }]),
+    );
+    update(&mut app, Msg::ToolsReady);
+    update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
+    update(
+        &mut app,
+        Msg::LinkInfo(LinkInfo {
+            url: "https://youtu.be/abcdefghijk".into(),
+            id: "abcdefghijk".into(),
+            title: "Kopi".into(),
+            ..Default::default()
+        }),
+    );
+    let Overlay::Add(form) = &app.overlay else {
+        panic!("the add drawer is open");
+    };
+    assert!(app.already_added(form).is_some());
+    let fx = press(&mut app, Key::Enter);
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Play { .. })),
+        "{fx:?}"
+    );
+    assert!(!fx.iter().any(|e| matches!(e, Effect::StartDownload(_))));
+    assert_eq!(app.selected_song().unwrap().title, "Kopi");
+}
+
+#[test]
+fn a_start_time_in_the_link_is_suggested() {
+    let mut app = app_with(1);
+    update(
+        &mut app,
+        Msg::Paste("https://youtu.be/abcdefghijk?t=90".into()),
+    );
+    update(
+        &mut app,
+        Msg::LinkInfo(LinkInfo {
+            url: "https://youtu.be/abcdefghijk?t=90".into(),
+            start: Some(90.0),
+            duration: Some(200.0),
+            ..Default::default()
+        }),
+    );
+    let Overlay::Add(form) = &app.overlay else {
+        panic!("the add drawer is open");
+    };
+    assert_eq!(form.fields[ADD_START].text, "1:30");
+}
+
+#[test]
+fn x_stops_a_download_after_asking() {
+    let mut app = app_with(1);
+    update(&mut app, Msg::ToolsReady);
+    assert!(typ(&mut app, "X").is_empty());
+    assert_eq!(app.overlay, Overlay::None);
+    for link in [
+        "https://youtu.be/aaaaaaaaaaa",
+        "https://youtu.be/bbbbbbbbbbb",
+    ] {
+        update(&mut app, Msg::Paste(link.into()));
+        press(&mut app, Key::Enter);
+    }
+    typ(&mut app, "X");
+    assert_eq!(app.overlay, Overlay::StopDownload { id: 2 });
+    press(&mut app, Key::Tab);
+    assert_eq!(app.overlay, Overlay::StopDownload { id: 1 });
+    let fx = typ(&mut app, "y");
+    assert_eq!(fx, vec![Effect::CancelDownload(1)]);
+    // n keeps it.
+    typ(&mut app, "X");
+    assert!(typ(&mut app, "n").is_empty());
+    assert_eq!(app.overlay, Overlay::None);
 }

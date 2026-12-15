@@ -157,7 +157,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Some(Commands::Info { url }) => {
-            let tools = tools::prepare(&store::data_dir().join("tools"))?;
+            let tools = helpers()?;
             let info = downloads::look_up(&tools, &url, settings.sign_in.as_deref())
                 .map_err(|e| anyhow!(e))?;
             println!("Title: {}", info.title);
@@ -175,7 +175,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Commands::Update { version }) => {
             println!("Updating ytcut...");
-            if let Ok(tools) = tools::prepare(&store::data_dir().join("tools")) {
+            if let Ok(tools) = helpers() {
                 print!("updating yt-dlp... ");
                 let _ = stdout().flush();
                 tools::update_yt_dlp(&tools);
@@ -194,6 +194,45 @@ fn resolve(dir: &Path, f: &str) -> Result<PathBuf> {
         return Ok(std::path::absolute(p)?);
     }
     library::find(dir, f).map_err(|e| anyhow!(e))
+}
+
+/// The helper programs, fetched if needed with progress on stderr: one
+/// changing line on a terminal, a line per finished helper when piped.
+fn helpers() -> Result<tools::Tools> {
+    let tty = std::io::stderr().is_terminal();
+    let mut told: Vec<String> = Vec::new();
+    let mut intro = false;
+    let mut last = String::new();
+    let r = tools::prepare(&store::data_dir().join("tools"), &mut |list| {
+        if !intro {
+            intro = true;
+            let names: Vec<&str> = list.iter().map(|h| h.name.as_str()).collect();
+            eprintln!(
+                "The first download needs {}. This happens once.",
+                names.join(" and ")
+            );
+        }
+        for h in list {
+            if h.finished && !told.contains(&h.name) {
+                told.push(h.name.clone());
+                if tty {
+                    eprint!("\r\x1b[2K");
+                }
+                eprintln!("Got {}.", h.name);
+            } else if !h.finished && tty && h.done > 0 {
+                let mb = |b: u64| (b as f64 / 1e6).round() as u64;
+                let line = match h.total {
+                    Some(t) => format!("Getting {} {} of {} MB", h.name, mb(h.done), mb(t)),
+                    None => format!("Getting {} {} MB", h.name, mb(h.done)),
+                };
+                if line != last {
+                    eprint!("\r\x1b[2K{line}");
+                    last = line;
+                }
+            }
+        }
+    });
+    r.context("the helper programs could not be set up. Check the network, then try again")
 }
 
 fn single_instance(data: &Path) -> std::io::Result<Option<std::fs::File>> {
@@ -230,8 +269,7 @@ fn add(
         .with_context(|| format!("could not create {}", settings.library_label))?;
     downloads::clean_stale_temp(&settings.library_dir);
     let tty = std::io::stderr().is_terminal();
-    eprintln!("Getting the helper programs ready...");
-    let tools = tools::prepare(&store::data_dir().join("tools"))?;
+    let tools = helpers()?;
     let req = DownloadRequest {
         id: std::process::id(),
         url,

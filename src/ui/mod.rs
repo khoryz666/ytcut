@@ -63,7 +63,10 @@ fn drawer_height(overlay: &Overlay, h: u16) -> u16 {
     match overlay {
         Overlay::None | Overlay::Keys { .. } => 0,
         Overlay::Search => 3,
-        Overlay::Rename { .. } | Overlay::Delete { .. } | Overlay::QuitWhileDownloading => 5,
+        Overlay::Rename { .. }
+        | Overlay::Delete { .. }
+        | Overlay::QuitWhileDownloading
+        | Overlay::StopDownload { .. } => 5,
         Overlay::Add(_) => {
             if big {
                 16
@@ -481,7 +484,8 @@ fn song_list(app: &App, buf: &mut Buffer, list: crate::ui::ListArea) {
         let Some(s) = app.song(id) else { continue };
         let y = list.y + (i - app.top) as u16;
         // The settings drawer is not about the selected song.
-        let selected = i == app.selected && !matches!(app.overlay, Overlay::Settings(_));
+        let selected =
+            i == app.selected && !matches!(app.overlay, Overlay::Settings(_) | Overlay::Add(_));
         song_row(
             buf,
             y,
@@ -745,6 +749,10 @@ fn keys_page(app: &App, buf: &mut Buffer, scroll: u16) {
                 lines.push(("", "", false));
             }
             for (k, d) in keys::help(*g) {
+                // Stopping a download is listed only while there is one.
+                if d == keys::STOP_DOWNLOAD_HELP && app.jobs.is_empty() {
+                    continue;
+                }
                 lines.push((k, d, false));
             }
             lines.push(("", "", false));

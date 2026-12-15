@@ -159,7 +159,23 @@ fn link_time(t: &str) -> Option<f64> {
 pub fn explain(line: &str, log: Option<&Path>) -> (String, bool) {
     let l = line.to_lowercase();
     let has = |s: &str| l.contains(s);
-    let fixed = if has("private video") {
+    // A network failure comes first: yt-dlp adds "please report this issue"
+    // to some of them, which would otherwise read as being out of date.
+    let fixed = if has("name resolution")
+        || has("network is unreachable")
+        || has("timed out")
+        || has("connection refused")
+        || has("unable to download webpage")
+        || has("unable to download api page")
+        || has("unable to connect to proxy")
+        || has("tunnel connection failed")
+        || has("connection reset")
+    {
+        return (
+            "No connection to YouTube. Check the network, then try again.".into(),
+            true,
+        );
+    } else if has("private video") {
         "That video is private. Press a to try another link."
     } else if has("removed")
         || has("video unavailable")
@@ -180,17 +196,6 @@ pub fn explain(line: &str, log: Option<&Path>) -> (String, bool) {
         "YouTube asks for a sign-in. Choose a browser under YouTube sign-in in settings (,), then try again."
     } else if has("no space left") || has("disk full") {
         "The disk is full. Free some space, then try again."
-    } else if has("name resolution")
-        || has("network is unreachable")
-        || has("timed out")
-        || has("connection refused")
-        || has("unable to download webpage")
-        || has("connection reset")
-    {
-        return (
-            "No connection to YouTube. Check the network, then try again.".into(),
-            true,
-        );
     } else if has("requested format is not available")
         || has("unable to extract")
         || has("please report this issue")
@@ -270,8 +275,14 @@ pub fn look_up(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkIn
         .into_iter()
         .find(|c| !c.is_empty())
         .unwrap_or_default();
+    let link = parse_link(url)?;
     Ok(LinkInfo {
         url: url.trim().to_string(),
+        id: [s("id")]
+            .into_iter()
+            .chain(link.id)
+            .find(|c| !c.is_empty())
+            .unwrap_or_default(),
         title: [s("track"), s("title")]
             .into_iter()
             .find(|c| !c.is_empty())
@@ -281,6 +292,10 @@ pub fn look_up(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkIn
             .get("duration")
             .and_then(|d| d.as_f64())
             .filter(|d| d.is_finite()),
+        start: link.start,
+        note: link
+            .playlist
+            .then(|| "Only this video is downloaded, not the playlist.".to_string()),
     })
 }
 
@@ -562,17 +577,43 @@ fn manage(
     mut dir: PathBuf,
     mut browser: Option<String>,
 ) {
-    let tools: Arc<Mutex<Option<Result<Tools, String>>>> = Arc::default();
+    let tools: Arc<Mutex<Option<Tools>>> = Arc::default();
+    let tools_dir = store::data_dir().join("tools");
+    // Helpers that are already there are ready at once, without the network.
+    {
+        let (tools, out, dir) = (tools.clone(), out.clone(), tools_dir.clone());
+        thread::spawn(move || {
+            let mut t = tools.lock().unwrap();
+            if t.is_none() {
+                if let Some(found) = tools::ready(&dir) {
+                    *t = Some(found);
+                    let _ = out.send(Msg::ToolsReady);
+                }
+            }
+        });
+    }
     let get_tools = {
-        let tools = tools.clone();
+        let (tools, out) = (tools.clone(), out.clone());
         move || -> Result<Tools, String> {
             let mut t = tools.lock().unwrap();
-            if !matches!(&*t, Some(Ok(_))) {
-                *t = Some(tools::prepare(&store::data_dir().join("tools")).map_err(|e| {
-                    format!("The helper programs could not be set up: {e}. Check the network, then try again.")
-                }));
+            if let Some(found) = &*t {
+                return Ok(found.clone());
             }
-            t.clone().unwrap()
+            let r = tools::prepare(&tools_dir, &mut |list| {
+                let _ = out.send(Msg::Helpers(list.to_vec()));
+            })
+            .map_err(|e| {
+                format!(
+                    "The helper programs could not be set up: {}. Check the network, then try again.",
+                    e.chain()
+                        .map(|c| c.to_string())
+                        .collect::<Vec<_>>()
+                        .join(": ")
+                )
+            })?;
+            *t = Some(r.clone());
+            let _ = out.send(Msg::ToolsReady);
+            Ok(r)
         }
     };
     let (done_tx, done_rx) = mpsc::channel::<Done>();
@@ -692,6 +733,7 @@ mod tests {
             ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "No connection"),
             ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full"),
             ("ERROR: [youtube] abc: Requested format is not available", "update"),
+            ("ERROR: [youtube] abc: Unable to download API page: ('Unable to connect to proxy', OSError('Tunnel connection failed: 403 Forbidden')); please report this issue on https://github.com/yt-dlp/yt-dlp/issues", "No connection"),
         ];
         for (line, want) in cases {
             let line = line.replace("\\u{2019}", "\u{2019}");

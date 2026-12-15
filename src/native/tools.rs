@@ -1,23 +1,21 @@
-//! yt-dlp, ffmpeg and deno: downloaded from their own releases when missing and
-//! checked against the checksums published there. yt-dlp keeps itself current
-//! after that, which matters because YouTube keeps breaking old versions.
-//! ffmpeg and deno prefer a copy the user already has on PATH; a downloaded copy
-//! is refreshed every six months.
+//! yt-dlp, ffmpeg and deno. A working copy on PATH comes first, ytcut's own
+//! copy second. Missing ones are downloaded from their own releases, with
+//! progress, and checked against the checksums published there; a program
+//! only appears in place once complete.
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 
+use crate::app::Helper;
+
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "linux", windows))))]
 compile_error!("ytcut only knows the tool downloads for x86-64 Linux and Windows");
-
-/// A downloaded ffmpeg or deno older than this is replaced with the latest release.
-const TOOL_MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60); // six months
 
 /// A release file: its URL, the URL of its checksums, and where the program is inside it.
 struct Asset {
@@ -72,43 +70,103 @@ pub struct Tools {
     pub deno: PathBuf,
 }
 
-/// The tools in `dir`, downloading any that are missing or falling back to PATH.
-pub fn prepare(dir: &Path) -> Result<Tools> {
-    let _ = fs::create_dir_all(dir);
-    let path = |name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let mut tools = Tools {
-        yt_dlp: path("yt-dlp"),
-        ffmpeg: path("ffmpeg"),
-        deno: path("deno"),
+/// The names the helpers are shown with, in the order of `ASSETS`.
+const NAMES: [&str; 3] = ["yt-dlp", "ffmpeg", "deno"];
+
+/// Where each helper would be: a working copy on PATH first, then ytcut's
+/// own copy. `None` marks one that has to be downloaded.
+fn find(dir: &Path) -> [Option<PathBuf>; 3] {
+    NAMES.map(|name| {
+        find_in_path(name).filter(|p| runs(p, name)).or_else(|| {
+            let own = own_copy(dir, name);
+            own.is_file().then_some(own)
+        })
+    })
+}
+
+fn own_copy(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Whether a program answers its version question, so that a broken copy on
+/// PATH is passed over.
+fn runs(path: &Path, name: &str) -> bool {
+    let flag = if name == "ffmpeg" {
+        "-version"
+    } else {
+        "--version"
     };
-    let [yt_dlp, ffmpeg, deno] = &ASSETS;
+    Command::new(path)
+        .arg(flag)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
 
-    // yt-dlp: download if missing (it self-updates afterwards), else use PATH.
-    let _ = install(yt_dlp, &tools.yt_dlp, None);
-    if !tools.yt_dlp.is_file() {
-        if let Some(p) = find_in_path("yt-dlp") {
-            tools.yt_dlp = p;
+/// The helpers, when all of them are already there. Never uses the network.
+pub fn ready(dir: &Path) -> Option<Tools> {
+    let [Some(yt_dlp), Some(ffmpeg), Some(deno)] = find(dir) else {
+        return None;
+    };
+    Some(Tools {
+        yt_dlp,
+        ffmpeg,
+        deno,
+    })
+}
+
+/// The helpers in `dir` or on PATH, downloading any that are missing.
+/// `progress` gets the list of downloads each time it moves.
+pub fn prepare(dir: &Path, progress: &mut dyn FnMut(&[Helper])) -> Result<Tools> {
+    let _ = fs::create_dir_all(dir);
+    let found = find(dir);
+    let mut list: Vec<Helper> = found
+        .iter()
+        .zip(NAMES)
+        .filter(|(f, _)| f.is_none())
+        .map(|(_, name)| Helper {
+            name: name.to_string(),
+            done: 0,
+            total: None,
+            finished: false,
+        })
+        .collect();
+    if !list.is_empty() {
+        progress(&list);
+    }
+    let mut paths = Vec::new();
+    for ((asset, name), have) in ASSETS.iter().zip(NAMES).zip(found) {
+        if let Some(p) = have {
+            paths.push(p);
+            continue;
         }
+        let dest = own_copy(dir, name);
+        let at = list.iter().position(|h| h.name == name).unwrap_or(0);
+        let r = install(asset, &dest, &mut |done, total| {
+            list[at].done = done;
+            list[at].total = total;
+            progress(&list);
+        });
+        match r {
+            Ok(()) => {
+                list[at].finished = true;
+                progress(&list);
+            }
+            // yt-dlp still works for many videos without deno.
+            Err(_) if name == "deno" => {}
+            Err(e) => return Err(e.context(format!("could not get {name}"))),
+        }
+        paths.push(dest);
     }
-
-    // ffmpeg and deno: prefer a copy the user already has; only download (and
-    // refresh every six months) when they don't.
-    if let Some(p) = find_in_path("ffmpeg") {
-        tools.ffmpeg = p;
-    } else {
-        let _ = install(ffmpeg, &tools.ffmpeg, Some(TOOL_MAX_AGE));
-    }
-    if let Some(p) = find_in_path("deno") {
-        tools.deno = p;
-    } else {
-        let _ = install(deno, &tools.deno, Some(TOOL_MAX_AGE));
-    }
-
-    if tools.yt_dlp.is_file() {
-        Ok(tools)
-    } else {
-        bail!("yt-dlp is not available (failed downloading and not found in PATH)");
-    }
+    let mut paths = paths.into_iter();
+    let mut next = || paths.next().unwrap_or_default();
+    Ok(Tools {
+        yt_dlp: next(),
+        ffmpeg: next(),
+        deno: next(),
+    })
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
@@ -121,14 +179,9 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// Download, check and unpack one tool. It only appears at `dest` once complete.
-/// When `max_age` is set, an existing copy older than that is replaced with the
-/// latest release.
-fn install(asset: &Asset, dest: &Path, max_age: Option<Duration>) -> Result<()> {
-    if dest.is_file() && !is_stale(dest, max_age) {
-        return Ok(());
-    }
-    println!("downloading {}", asset.url);
+/// Download, check and unpack one tool. It only appears at `dest` once
+/// complete. `progress` gets the bytes so far and the size, when known.
+fn install(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<()> {
     let temp = dest.with_extension("download");
     let _ = fs::remove_dir_all(&temp);
     fs::create_dir_all(&temp)?;
@@ -140,18 +193,39 @@ fn install(asset: &Asset, dest: &Path, max_age: Option<Duration>) -> Result<()> 
     {
         let resp = ureq::get(asset.url)
             .call()
-            .with_context(|| format!("could not download {}", asset.url))?;
+            .with_context(|| format!("could not download {file_name}"))?;
+        let total = resp
+            .header("Content-Length")
+            .and_then(|l| l.parse::<u64>().ok());
         let mut reader = resp.into_reader();
         let mut writer = BufWriter::new(File::create(&archive)?);
-        io::copy(&mut reader, &mut writer)
-            .with_context(|| format!("failed writing {file_name}"))?;
+        let mut chunk = vec![0; 1 << 16];
+        let (mut done, mut shown) = (0u64, 0u64);
+        progress(0, total);
+        loop {
+            let n = reader
+                .read(&mut chunk)
+                .with_context(|| format!("the download of {file_name} broke off"))?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&chunk[..n])?;
+            done += n as u64;
+            // About a hundred updates for a large file, at most one per 256 KB.
+            if done - shown >= (total.unwrap_or(0) / 100).max(1 << 18) {
+                shown = done;
+                progress(done, total);
+            }
+        }
+        writer.flush()?;
+        progress(done, total.or(Some(done)));
     }
 
     // Download checksum file
     let sums = {
         let resp = ureq::get(asset.sums)
             .call()
-            .with_context(|| format!("could not download checksums from {}", asset.sums))?;
+            .with_context(|| format!("could not download the checksums for {file_name}"))?;
         resp.into_string()
             .with_context(|| format!("failed reading checksums for {file_name}"))?
     };
@@ -208,18 +282,6 @@ fn install(asset: &Asset, dest: &Path, max_age: Option<Duration>) -> Result<()> 
     fs::rename(&program, dest)?;
     let _ = fs::remove_dir_all(&temp);
     Ok(())
-}
-
-/// Whether `path` is older than `max_age`, or `max_age` is `None`.
-fn is_stale(path: &Path, max_age: Option<Duration>) -> bool {
-    let Some(max_age) = max_age else {
-        return false;
-    };
-    let modified = match fs::metadata(path).and_then(|m| m.modified()) {
-        Ok(modified) => modified,
-        Err(_) => return true, // can't tell its age — refresh to be safe
-    };
-    modified.elapsed().unwrap_or_default() > max_age
 }
 
 #[cfg(unix)]
@@ -303,14 +365,5 @@ mod tests {
             hash,
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         );
-    }
-
-    #[test]
-    fn is_stale_only_refreshes_bounded_missing_files() {
-        let missing = std::env::temp_dir().join("ytcut-missing-tool");
-        // No max age → never refresh.
-        assert!(!is_stale(&missing, None));
-        // Missing with a max age → refresh.
-        assert!(is_stale(&missing, Some(std::time::Duration::from_secs(1))));
     }
 }

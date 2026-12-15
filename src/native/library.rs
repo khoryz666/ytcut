@@ -104,6 +104,10 @@ pub fn read_tags(path: &Path) -> Tags {
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
         t.title = tag.title().map(|s| s.into_owned());
         t.artist = tag.artist().map(|s| s.into_owned());
+        t.video_id = tag
+            .comment()
+            .and_then(|c| super::downloads::parse_link(&c).ok())
+            .and_then(|l| l.id);
     }
     t
 }

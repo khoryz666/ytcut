@@ -3,7 +3,7 @@
 //! window sizes.
 
 use super::*;
-use crate::app::{update, Init, LinkInfo, Msg, SavedState, Settings, Tags};
+use crate::app::{update, Helper, Init, LinkInfo, Msg, SavedState, Settings, Tags};
 use crate::keys::{Key, KeyPress};
 use std::path::PathBuf;
 
@@ -99,6 +99,7 @@ fn library(w: u16, h: u16, named: &[(&str, &str, &str)], total: usize) -> App {
                     title: Some(t.clone()),
                     artist: (!a.is_empty()).then(|| a.clone()),
                     duration: Some(*l),
+                    video_id: None,
                 })
                 .collect(),
         ),
@@ -175,6 +176,55 @@ fn screen(name: &str) -> App {
             );
             app
         }
+        "add" | "helpers" => {
+            let mut app = playing(100, 30, SONGS, 142);
+            press(&mut app, Key::Char('a'));
+            let link = if name == "add" {
+                "https://youtu.be/q8Zr2mVx0aE"
+            } else {
+                "https://youtu.be/dQw4w9WgXcQ"
+            };
+            update(&mut app, Msg::Paste(link.into()));
+            update(
+                &mut app,
+                Msg::LinkInfo(LinkInfo {
+                    url: link.into(),
+                    id: link[17..].into(),
+                    title: "Blue Ticket".into(),
+                    channel: "Odd Harbour".into(),
+                    duration: Some(223.0),
+                    ..Default::default()
+                }),
+            );
+            if name == "add" {
+                for _ in 0..3 {
+                    press(&mut app, Key::Tab);
+                }
+                typ(&mut app, "0:32");
+                press(&mut app, Key::Tab);
+                typ(&mut app, "2:41");
+            } else {
+                press(&mut app, Key::Enter);
+                update(
+                    &mut app,
+                    Msg::Helpers(vec![
+                        Helper {
+                            name: "yt-dlp".into(),
+                            done: 35_000_000,
+                            total: Some(35_000_000),
+                            finished: true,
+                        },
+                        Helper {
+                            name: "ffmpeg".into(),
+                            done: 31_000_000,
+                            total: Some(78_000_000),
+                            finished: false,
+                        },
+                    ]),
+                );
+            }
+            app
+        }
         "empty" => {
             let mut app = App::new(init(100, 30));
             update(
@@ -217,6 +267,7 @@ fn screen(name: &str) -> App {
             app.queue.play_in_order(ids);
             if name == "next" {
                 app.show_next = true;
+                app.tools_ready = true;
                 update(&mut app, Msg::Paste("https://youtu.be/dQw4w9WgXcQ".into()));
                 update(
                     &mut app,
@@ -225,6 +276,7 @@ fn screen(name: &str) -> App {
                         title: "Blue Ticket".into(),
                         channel: "Odd Harbour".into(),
                         duration: Some(207.0),
+                        ..Default::default()
                     }),
                 );
                 press(&mut app, Key::Enter);
@@ -405,6 +457,8 @@ design! {
     looks_like_design_empty: "empty",
     looks_like_design_next: "next",
     looks_like_design_small_next: "small_next",
+    looks_like_design_add: "add",
+    looks_like_design_helpers: "helpers",
 }
 
 // ---------- snapshots of the main states at four sizes ----------
@@ -442,6 +496,7 @@ fn state(name: &str, w: u16, h: u16) -> App {
         }
         "downloading" => {
             let mut app = playing(w, h, SONGS, 142);
+            app.tools_ready = true;
             update(&mut app, Msg::Paste("https://youtu.be/dQw4w9WgXcQ".into()));
             update(
                 &mut app,
@@ -450,6 +505,7 @@ fn state(name: &str, w: u16, h: u16) -> App {
                     title: "Blue Ticket".into(),
                     channel: "Odd Harbour".into(),
                     duration: Some(207.0),
+                    ..Default::default()
                 }),
             );
             press(&mut app, Key::Enter);

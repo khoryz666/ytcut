@@ -58,6 +58,9 @@ impl KeyPress {
     }
 }
 
+/// The help line for stopping a download, shown only while one runs.
+pub const STOP_DOWNLOAD_HELP: &str = "stop a download";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Up,
@@ -92,6 +95,7 @@ pub enum Action {
     Close,
     Quit,
     Refresh,
+    StopDownload,
 }
 
 /// How a key in the table is matched.
@@ -254,6 +258,11 @@ pub const TABLE: &[Binding] = &[
         action: A::Delete,
         keys: &[Ch('d'), Plain(Key::Delete)],
         help: Some((G::Songs, "d", "delete")),
+    },
+    Binding {
+        action: A::StopDownload,
+        keys: &[Ch('X')],
+        help: Some((G::Songs, "X", STOP_DOWNLOAD_HELP)),
     },
     Binding {
         action: A::Up,

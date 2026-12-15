@@ -50,8 +50,25 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, y: u16, h: u16) {
                 &[("y", "quit"), ("n", "keep downloading")],
             );
         }
+        Overlay::StopDownload { id } => {
+            let title = app
+                .jobs
+                .iter()
+                .find(|j| j.id == *id)
+                .map(|j| j.title.as_str())
+                .unwrap_or("this song");
+            let msg = format!("Stop downloading {title}?");
+            let bold = st(TEXT, SHEET).add_modifier(Modifier::BOLD);
+            put(buf, M, y + 1, &fit(&msg, (w - 2 * M) as usize), bold);
+            let mut keys = vec![("y", "stop"), ("n", "keep")];
+            if app.jobs.len() > 1 {
+                keys.push(("Tab", "next download"));
+            }
+            hints(buf, y + 3, SHEET, &keys);
+        }
         Overlay::Settings(form) => settings(app, buf, y, h, form.row, form.editing.as_ref()),
-        Overlay::Add(form) => add(buf, w, y, h, form),
+        Overlay::Add(form) if form.waiting.is_some() => helpers(app, buf, y, h, form),
+        Overlay::Add(form) => add(app, buf, y, h, form),
         Overlay::None | Overlay::Keys { .. } => {}
     }
 }
@@ -170,7 +187,101 @@ fn settings(app: &App, buf: &mut Buffer, y: u16, h: u16, row: usize, editing: Op
     }
 }
 
-fn add(buf: &mut Buffer, w: u16, y: u16, h: u16, form: &AddForm) {
+/// The helper programs being fetched before the first download, as in
+/// design/helpers.
+fn helpers(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
+    let w = app.width;
+    let room = (w - 2 * M) as usize;
+    let bold = st(TEXT, SHEET).add_modifier(Modifier::BOLD);
+    put(buf, M, y + 1, "Add from YouTube", bold);
+    let title = form.fields[crate::app::ADD_TITLE].text.trim();
+    let artist = form.fields[crate::app::ADD_ARTIST].text.trim();
+    let title = if title.is_empty() {
+        form.fields[crate::app::ADD_LINK].text.trim()
+    } else {
+        title
+    };
+    // A small drawer leaves out the song to keep room for the helpers.
+    let big = h >= 16;
+    if big {
+        let x = put(buf, M, y + 3, &fit(title, room), st(TEXT, SHEET));
+        if !artist.is_empty() && x + 3 < w - M {
+            let left = (w - M - x - 3) as usize;
+            put(buf, x + 3, y + 3, &fit(artist, left), st(MUTED, SHEET));
+        }
+    }
+    let intro_y = if big { y + 5 } else { y + 3 };
+    let list = &app.helpers;
+    let intro = match list.len() {
+        0 => "Getting the helper programs ready.".to_string(),
+        1 => "The first download needs a helper program. This happens once.".to_string(),
+        2 => "The first download needs two helper programs. This happens once.".to_string(),
+        3 => "The first download needs three helper programs. This happens once.".to_string(),
+        n => format!("The first download needs {n} helper programs. This happens once."),
+    };
+    put(buf, M, intro_y, &fit(&intro, room), st(TEXT, SHEET));
+    let bar_x = M + 11;
+    let bar_end = w.saturating_sub(M + 19).max(bar_x + 4);
+    for (i, helper) in list.iter().enumerate() {
+        let hy = intro_y + 2 + i as u16;
+        if hy + 2 >= y + h {
+            break;
+        }
+        put(buf, M, hy, &fit(&helper.name, 10), st(MUTED, SHEET));
+        let status = if helper.finished {
+            "done".to_string()
+        } else {
+            match helper.total {
+                Some(t) => format!("{} of {}", megabytes(helper.done), megabytes_unit(t)),
+                None if helper.done > 0 => megabytes_unit(helper.done),
+                None => "waiting".to_string(),
+            }
+        };
+        let part = if helper.finished {
+            1.0
+        } else {
+            helper
+                .total
+                .filter(|t| *t > 0)
+                .map_or(0.0, |t| helper.done as f64 / t as f64)
+                .clamp(0.0, 1.0)
+        };
+        let n = bar_end - bar_x;
+        let filled = (part * n as f64).ceil() as u16;
+        for c in 0..n {
+            let (ch, fg) = if c < filled {
+                ('━', TEXT)
+            } else {
+                ('─', DIM)
+            };
+            buf[(bar_x + c, hy)].set_char(ch).set_style(st(fg, SHEET));
+        }
+        right(buf, w - M, hy, &status, st(MUTED, SHEET));
+    }
+    let ny = intro_y + 3 + list.len().max(1) as u16;
+    if ny + 2 < y + h {
+        put(
+            buf,
+            M,
+            ny,
+            &fit("Your song downloads as soon as they are ready.", room),
+            st(MUTED, SHEET),
+        );
+    }
+    hints(buf, y + h - 2, SHEET, &[("Esc", "close, keep downloading")]);
+}
+
+/// Whole megabytes, as in "31 of 78 MB".
+fn megabytes(bytes: u64) -> String {
+    format!("{}", (bytes as f64 / 1e6).round() as u64)
+}
+
+fn megabytes_unit(bytes: u64) -> String {
+    format!("{} MB", megabytes(bytes))
+}
+
+fn add(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
+    let w = app.width;
     let r = w - M;
     let bold = st(TEXT, SHEET).add_modifier(Modifier::BOLD);
     put(buf, M, y + 1, "Add from YouTube", bold);
@@ -181,13 +292,31 @@ fn add(buf: &mut Buffer, w: u16, y: u16, h: u16, form: &AddForm) {
             .map(|d| format!("Found, {} long", text::time(d)))
             .unwrap_or_else(|| "Found".into()),
         (None, true) => String::new(),
+        (None, false) if !app.helpers.is_empty() => "Getting the helper programs first".into(),
         (None, false) if crate::app::looks_like_link(&form.fields[0].text) => {
             "Looking up the link".into()
         }
         (None, false) => String::new(),
     };
-    if w >= 72 {
-        right(buf, r, y + 1, &status, st(MUTED, SHEET));
+    // Something to tell about the link outranks how long it is.
+    let note = if app.already_added(form).is_some() {
+        Some("Already in your library. Enter plays it.".to_string())
+    } else {
+        form.info.as_ref().and_then(|i| i.note.clone())
+    };
+    match note {
+        Some(n) if w >= 72 => right(buf, r, y + 1, &fit(&n, (w - 24) as usize), st(TEXT, SHEET)),
+        Some(n) => {
+            put(
+                buf,
+                M,
+                y + 2,
+                &fit(&n, (w - 2 * M) as usize),
+                st(TEXT, SHEET),
+            );
+        }
+        None if w >= 72 => right(buf, r, y + 1, &status, st(MUTED, SHEET)),
+        None => {}
     }
     let fx = M + 9;
     for (i, label) in ["Link", "Title", "Artist"].iter().enumerate() {
