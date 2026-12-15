@@ -109,6 +109,12 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ## Release
 
-Set the version in `Cargo.toml` and `flake.nix`, then push a tag with the same version, like `v0.3.0`. [`release.yml`](.github/workflows/release.yml) builds both binaries and publishes them; running copies pick them up on their next start.
+Releases are made by a person, from an up-to-date main branch:
 
-Dependencies update themselves monthly via [Dependabot](.github/dependabot.yml): it opens pull requests for the Rust crates and GitHub Actions, [CI](.github/workflows/ci.yml) checks them, and passing updates are merged automatically. [`auto-release.yml`](.github/workflows/auto-release.yml) then tags the changes and ships a new release each month, so no manual step is needed. To ship a feature yourself, bump the version in `Cargo.toml` and `flake.nix` and push a tag.
+```sh
+scripts/release.sh 0.5.0
+```
+
+The script refuses to run with uncommitted changes, off main, behind origin, or with a version that is not newer than the current one. It sets the version in `Cargo.toml` (the flake reads it from there), runs every check and `cargo publish --dry-run`, then commits and tags. It does not push: it prints the `git push` command, and pushing the tag starts [`release.yml`](.github/workflows/release.yml), which builds the binaries and attaches them to the release.
+
+Dependabot opens monthly pull requests for the Rust crates and GitHub Actions, and [CI](.github/workflows/ci.yml) checks them with the lock file. Nothing is released without someone running the script.
