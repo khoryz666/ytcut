@@ -356,9 +356,9 @@ fn differences(name: &str, ans: &str) -> Vec<String> {
         let mut bad = Vec::new();
         for (x, w) in row.iter().enumerate() {
             let got = cell(&buf, x as u16, y);
-            let same = if wave.contains(&y) {
-                got.bg == w.bg
-            } else if w.ch == ' ' && got.ch == ' ' {
+            // Waveform heights come from the audio; blank cells only need
+            // the right background.
+            let same = if wave.contains(&y) || (w.ch == ' ' && got.ch == ' ') {
                 got.bg == w.bg
             } else {
                 got == *w
