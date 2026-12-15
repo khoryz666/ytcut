@@ -480,23 +480,6 @@ impl AppUi {
     pub(super) fn render_bottom_status(&self, f: &mut ratatui::Frame, area: Rect) {
         let mut spans: Vec<Span> = Vec::new();
 
-        // Surface the most recent failed download so it never fails silently.
-        // "Sign in" failures get a more actionable hint.
-        let jobs = self.jobs.lock().unwrap();
-        if let Some(job) = jobs.iter().rev().find(|j| j.status == Status::Error) {
-            if job.message.contains("Sign in") {
-                spans.push(Span::styled(
-                    " [Sign in needed: press o to open YouTube] ",
-                    Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
-                ));
-            } else {
-                spans.push(Span::styled(
-                    format!(" ✗ {} ", truncate_str(&job.message, 64)),
-                    Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
-                ));
-            }
-        }
-
         if spans.is_empty() {
             if let Some((msg, _)) = &self.status_message {
                 spans.push(Span::styled(
@@ -783,7 +766,14 @@ impl AppUi {
             Line::from(""),
         ];
 
-        f.render_widget(List::new(lines).block(block), popup);
+        // Keep the last screenful in reach without scrolling past the end.
+        let visible = popup.height.saturating_sub(2);
+        let max_scroll = (lines.len() as u16).saturating_sub(visible);
+        let scroll = self.help_scroll.min(max_scroll);
+        f.render_widget(
+            Paragraph::new(lines).block(block).scroll((scroll, 0)),
+            popup,
+        );
     }
 
     pub(super) fn render_prompt(&self, f: &mut ratatui::Frame, prompt: &PromptType, area: Rect) {

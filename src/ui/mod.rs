@@ -96,6 +96,41 @@ enum PromptType {
     Delete(String),
 }
 
+/// The status line for a failed download.
+fn failure_message(error: &str) -> String {
+    if error.contains("Sign in") {
+        "YouTube asks you to sign in. Press o to open YouTube, sign in, then try again.".into()
+    } else {
+        format!("Download failed: {error}")
+    }
+}
+
+/// What Enter does in the command palette.
+#[derive(Debug, PartialEq, Eq)]
+enum PaletteEnter {
+    /// Put this text in the field, because the command needs an argument.
+    Fill(String),
+    /// Run this command line.
+    Run(String),
+}
+
+/// Enter runs the highlighted item, unless the typed text already has arguments,
+/// in which case the typed text runs as it is.
+fn palette_enter(input: &str, matching: &[&palette::PaletteItem], selected: usize) -> PaletteEnter {
+    let input = input.trim();
+    let clean = input.strip_prefix('/').unwrap_or(input);
+    if clean.contains(char::is_whitespace) {
+        return PaletteEnter::Run(input.to_string());
+    }
+    match matching.get(selected) {
+        Some(item) if matches!(item.cmd, "/dir" | "/search") => {
+            PaletteEnter::Fill(format!("{} ", item.cmd))
+        }
+        Some(item) => PaletteEnter::Run(item.cmd.to_string()),
+        None => PaletteEnter::Run(input.to_string()),
+    }
+}
+
 struct AppUi {
     library_dir: PathBuf,
     tools: Option<Tools>,
@@ -115,6 +150,9 @@ struct AppUi {
     add_field: AddField,
     prompt: Option<PromptType>,
     status_message: Option<(String, Instant)>,
+    /// Failed downloads already reported in the status line.
+    reported_errors: usize,
+    help_scroll: u16,
     command_input: String,
     command_palette_selected: usize,
     settings: SettingsState,
@@ -148,6 +186,8 @@ impl AppUi {
             add_field: AddField::Url,
             prompt: None,
             status_message: None,
+            reported_errors: 0,
+            help_scroll: 0,
             command_input: String::new(),
             command_palette_selected: 0,
             settings: SettingsState::default(),
@@ -185,6 +225,15 @@ impl AppUi {
         }
     }
 
+    /// Esc in the lists: clear an active search, otherwise nothing.
+    fn clear_search(&mut self) {
+        if !self.search_query.is_empty() {
+            self.search_query.clear();
+            self.apply_search_filter();
+            self.set_status("Search cleared.");
+        }
+    }
+
     pub fn set_status(&mut self, msg: impl Into<String>) {
         self.status_message = Some((msg.into(), Instant::now()));
     }
@@ -199,7 +248,7 @@ impl AppUi {
         while !self.should_quit {
             // Periodic tick
             if let Some(player) = &mut self.player {
-                player.tick();
+                player.tick(true);
             }
 
             // Auto-refresh library if any download completed
@@ -214,9 +263,23 @@ impl AppUi {
                 self.refresh_songs();
             }
 
-            // Clear expired status messages (> 6s)
+            // Report each failed download once, as an ordinary message that expires.
+            let failures: Vec<String> = {
+                let jobs = self.jobs.lock().unwrap();
+                jobs.iter()
+                    .filter(|j| j.status == Status::Error)
+                    .map(|j| j.message.clone())
+                    .collect()
+            };
+            if failures.len() > self.reported_errors {
+                self.reported_errors = failures.len();
+                if let Some(message) = failures.last() {
+                    self.set_status(failure_message(message));
+                }
+            }
+
             if let Some((_, time)) = &self.status_message {
-                if time.elapsed() > Duration::from_secs(6) {
+                if time.elapsed() > Duration::from_secs(8) {
                     self.status_message = None;
                 }
             }
@@ -312,28 +375,18 @@ impl AppUi {
                 }
             }
             KeyCode::Enter => {
-                let input = self.command_input.trim().to_string();
-                if let Some(item) = matching.get(self.command_palette_selected) {
-                    let clean = input.strip_prefix('/').unwrap_or(&input);
-                    let has_args = clean.contains(char::is_whitespace);
-                    let item_clean = item.cmd.strip_prefix('/').unwrap_or(item.cmd);
-                    if !has_args
-                        && (item.cmd == "/dir" || (item.cmd == "/search" && clean.is_empty()))
-                        && (clean.is_empty() || clean == item_clean)
-                    {
-                        self.command_input = format!("{} ", item.cmd);
-                        return;
-                    }
-                    if !clean.contains(char::is_whitespace) && clean == item_clean {
+                match palette_enter(
+                    &self.command_input,
+                    &matching,
+                    self.command_palette_selected,
+                ) {
+                    PaletteEnter::Fill(text) => self.command_input = text,
+                    PaletteEnter::Run(command) => {
                         self.command_input.clear();
                         self.command_palette_selected = 0;
-                        self.execute_command(item.cmd);
-                        return;
+                        self.execute_command(&command);
                     }
                 }
-                self.command_input.clear();
-                self.command_palette_selected = 0;
-                self.execute_command(&input);
             }
             KeyCode::Backspace => {
                 self.command_input.pop();
@@ -627,9 +680,10 @@ impl AppUi {
 
     fn handle_library_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char('q') | KeyCode::Esc => {
+            KeyCode::Char('q') => {
                 self.should_quit = true;
             }
+            KeyCode::Esc => self.clear_search(),
             KeyCode::Tab => {
                 self.focus = Focus::Playlist;
             }
@@ -668,9 +722,10 @@ impl AppUi {
 
     fn handle_playlist_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char('q') | KeyCode::Esc => {
+            KeyCode::Char('q') => {
                 self.should_quit = true;
             }
+            KeyCode::Esc => self.clear_search(),
             KeyCode::Tab => {
                 self.focus = Focus::Library;
             }
@@ -817,19 +872,21 @@ impl AppUi {
     }
 
     fn set_library_dir(&mut self, dir: PathBuf) {
-        match std::fs::create_dir_all(&dir) {
-            Ok(()) => {
-                self.library_dir = dir.clone();
-                self.config.library_dir = Some(dir.clone());
-                if let Err(e) = self.config.save() {
-                    self.set_status(format!("Could not save settings: {e}"));
-                    return;
-                }
-                self.refresh_songs();
-                self.set_status(format!("Library folder: {}", dir.display()));
-            }
-            Err(e) => self.set_status(format!("Could not create folder: {e}")),
+        if !dir.is_dir() {
+            self.set_status(format!(
+                "There is no folder at {}. Check the path and try again.",
+                dir.display()
+            ));
+            return;
         }
+        self.library_dir = dir.clone();
+        self.config.library_dir = Some(dir.clone());
+        if let Err(e) = self.config.save() {
+            self.set_status(format!("Could not save settings: {e}"));
+            return;
+        }
+        self.refresh_songs();
+        self.set_status(format!("Library folder: {}", dir.display()));
     }
 
     fn save_config(&mut self) {
@@ -874,31 +931,38 @@ impl AppUi {
     }
 
     fn handle_settings_key(&mut self, code: KeyCode) {
+        if self.settings.editing_dir {
+            match code {
+                KeyCode::Esc => self.settings.editing_dir = false,
+                KeyCode::Enter => {
+                    let dir = self.settings.dir_buf.trim().to_string();
+                    if !dir.is_empty() {
+                        self.set_library_dir(PathBuf::from(dir));
+                    }
+                    self.settings.editing_dir = false;
+                }
+                KeyCode::Backspace => {
+                    self.settings.dir_buf.pop();
+                }
+                KeyCode::Char(c) => self.settings.dir_buf.push(c),
+                _ => {}
+            }
+            return;
+        }
         match code {
             KeyCode::Esc | KeyCode::Char('q') => {
-                self.settings.editing_dir = false;
                 self.focus = Focus::Library;
             }
             KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
-                self.settings.editing_dir = false;
                 self.settings.selected = self.settings.selected.next();
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                self.settings.editing_dir = false;
                 self.settings.selected = self.settings.selected.prev();
             }
             KeyCode::Enter => match self.settings.selected {
                 SettingsRow::Dir => {
-                    if self.settings.editing_dir {
-                        let dir = self.settings.dir_buf.trim().to_string();
-                        if !dir.is_empty() {
-                            self.set_library_dir(PathBuf::from(dir));
-                        }
-                        self.settings.editing_dir = false;
-                    } else {
-                        self.settings.editing_dir = true;
-                        self.settings.dir_buf = self.library_dir.display().to_string();
-                    }
+                    self.settings.editing_dir = true;
+                    self.settings.dir_buf = self.library_dir.display().to_string();
                 }
                 SettingsRow::Browser => self.cycle_browser(),
                 SettingsRow::Autoupdate => self.cycle_autoupdate(),
@@ -916,12 +980,6 @@ impl AppUi {
                 SettingsRow::Volume => self.adjust_volume(0.05),
                 SettingsRow::Dir => {}
             },
-            KeyCode::Backspace if self.settings.editing_dir => {
-                self.settings.dir_buf.pop();
-            }
-            KeyCode::Char(c) if self.settings.editing_dir => {
-                self.settings.dir_buf.push(c);
-            }
             _ => {}
         }
     }
@@ -929,8 +987,20 @@ impl AppUi {
     fn handle_help_key(&mut self, code: KeyCode) {
         match code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::Enter => {
+                self.help_scroll = 0;
                 self.focus = Focus::Library;
             }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.help_scroll = self.help_scroll.saturating_add(1);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.help_scroll = self.help_scroll.saturating_sub(1);
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.help_scroll = self.help_scroll.saturating_add(10);
+            }
+            KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(10),
+            KeyCode::Home | KeyCode::Char('g') => self.help_scroll = 0,
             _ => {}
         }
     }
@@ -979,6 +1049,15 @@ pub fn run(library_dir: PathBuf, tools: Option<Tools>, config: Config) -> Result
     #[cfg(unix)]
     let _silencer = StderrSilencer::new();
 
+    // Restore the terminal before a panic message is printed, so that the shell
+    // is usable afterwards and the message is readable.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = crossterm::execute!(io::stdout(), LeaveAlternateScreen);
+        default_hook(info);
+    }));
+
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     crossterm::execute!(stdout, EnterAlternateScreen)?;
@@ -992,4 +1071,42 @@ pub fn run(library_dir: PathBuf, tools: Option<Tools>, config: Config) -> Result
     crossterm::execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(input: &str) -> Vec<&'static palette::PaletteItem> {
+        matching_commands(input)
+    }
+
+    #[test]
+    fn enter_runs_the_highlighted_item() {
+        let all = items("");
+        let settings = all.iter().position(|i| i.cmd == "/settings").unwrap();
+        assert_eq!(
+            palette_enter("", &all, settings),
+            PaletteEnter::Run("/settings".into())
+        );
+        let sea = items("/sea");
+        assert_eq!(
+            palette_enter("/sea", &sea, 0),
+            PaletteEnter::Fill("/search ".into())
+        );
+        let ref_ = items("ref");
+        assert_eq!(
+            palette_enter("ref", &ref_, 0),
+            PaletteEnter::Run("/refresh".into())
+        );
+    }
+
+    #[test]
+    fn enter_with_arguments_runs_the_typed_text() {
+        let m = items("/search rain");
+        assert_eq!(
+            palette_enter("/search rain", &m, 0),
+            PaletteEnter::Run("/search rain".into())
+        );
+    }
 }
