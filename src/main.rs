@@ -114,7 +114,7 @@ fn main() -> Result<()> {
             };
 
             let lib_dir = music_folder(cli.out, &config)?;
-            downloads::clean_temp(&lib_dir);
+            downloads::clean_stale_temp(&lib_dir);
 
             update::check_background(config.autoupdate.as_deref());
 
@@ -137,7 +137,7 @@ fn main() -> Result<()> {
             out,
         }) => {
             let lib_dir = music_folder(out.or(cli.out), &config)?;
-            downloads::clean_temp(&lib_dir);
+            downloads::clean_stale_temp(&lib_dir);
             let tools = tools::prepare(&data.join("tools"))?;
 
             let jobs = Arc::new(Mutex::new(Vec::new()));
@@ -227,9 +227,11 @@ fn main() -> Result<()> {
             }
 
             let is_daemon = std::env::var("YTCUT_DAEMON").is_ok();
-            if is_daemon {
-                std::fs::write(background::pid_file(&data), std::process::id().to_string())?;
-            }
+            let _alive = if is_daemon {
+                Some(background::mark_alive(&data)?)
+            } else {
+                None
+            };
 
             let mut player = Player::new()?;
             player.set_queue(paths);
@@ -255,9 +257,7 @@ fn main() -> Result<()> {
             println!("Playing. Press [q] to stop, [space] to pause, [n] next, [p] prev");
 
             loop {
-                player.tick();
-
-                if player.is_empty() && player.pos >= player.queue.len() - 1 && !player.repeat_one {
+                if player.tick(false) {
                     break;
                 }
 
@@ -301,9 +301,6 @@ fn main() -> Result<()> {
                 let _ = disable_raw_mode();
             }
             println!("\nStopped.");
-            if is_daemon {
-                let _ = std::fs::remove_file(background::pid_file(&data));
-            }
         }
         Some(Commands::Stop) => {
             if background::stop()? {

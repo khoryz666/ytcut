@@ -295,13 +295,26 @@ impl Player {
         self.play_current()
     }
 
-    /// Periodic poll to check if the current song finished.
-    pub fn tick(&mut self) {
-        if self.is_started && !self.is_paused() && self.is_empty() && !self.queue.is_empty() {
-            if self.repeat_one {
-                let _ = self.play_current();
-            } else {
-                let _ = self.next();
+    /// Periodic poll to check if the current song finished. With `wrap`, the
+    /// queue starts again after its last song; without it, playback ends there.
+    /// Returns true once the queue has ended.
+    pub fn tick(&mut self, wrap: bool) -> bool {
+        if !self.is_started || self.is_paused() || !self.is_empty() || self.queue.is_empty() {
+            return false;
+        }
+        match after_song(self.pos, self.queue.len(), self.repeat_one, wrap) {
+            Some(pos) => {
+                self.pos = pos;
+                if let Err(e) = self.play_current() {
+                    // Leave the queue stopped rather than retrying a broken file forever.
+                    eprintln!("{e:#}");
+                    self.is_started = false;
+                }
+                false
+            }
+            None => {
+                self.is_started = false;
+                true
             }
         }
     }
@@ -324,6 +337,20 @@ impl Player {
     }
 }
 
+/// The queue position to play after the song at `pos` ends, or None when the
+/// queue is over.
+pub fn after_song(pos: usize, len: usize, repeat_one: bool, wrap: bool) -> Option<usize> {
+    if repeat_one {
+        Some(pos)
+    } else if pos + 1 < len {
+        Some(pos + 1)
+    } else if wrap && len > 0 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 pub fn format_time(dur: Duration) -> String {
     let total_secs = dur.as_secs();
     let hours = total_secs / 3600;
@@ -333,5 +360,23 @@ pub fn format_time(dur: Duration) -> String {
         format!("{hours}:{mins:02}:{secs:02}")
     } else {
         format!("{mins}:{secs:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_ends_after_the_last_song_without_wrap() {
+        assert_eq!(after_song(0, 1, false, false), None);
+        assert_eq!(after_song(0, 2, false, false), Some(1));
+        assert_eq!(after_song(1, 2, false, false), None);
+    }
+
+    #[test]
+    fn queue_wraps_or_repeats_when_asked() {
+        assert_eq!(after_song(1, 2, false, true), Some(0));
+        assert_eq!(after_song(1, 2, true, false), Some(1));
     }
 }
