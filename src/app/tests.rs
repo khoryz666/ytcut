@@ -1,0 +1,498 @@
+use super::*;
+
+fn init(w: u16, h: u16) -> Init {
+    Init {
+        settings: Settings {
+            library_dir: PathBuf::from("/m"),
+            library_label: "~/Music".into(),
+            sign_in: None,
+        },
+        state: SavedState::default(),
+        seed: 7,
+        no_color: false,
+        width: w,
+        height: h,
+    }
+}
+
+fn files(n: usize) -> Vec<PathBuf> {
+    (0..n)
+        .map(|i| PathBuf::from(format!("/m/Song {i:02}.m4a")))
+        .collect()
+}
+
+fn app_with(n: usize) -> App {
+    let mut app = App::new(init(80, 24));
+    update(
+        &mut app,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: files(n),
+        },
+    );
+    app
+}
+
+fn press(app: &mut App, k: Key) -> Vec<Effect> {
+    update(app, Msg::Key(KeyPress::plain(k)))
+}
+
+fn typ(app: &mut App, s: &str) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for c in s.chars() {
+        fx.extend(press(app, Key::Char(c)));
+    }
+    fx
+}
+
+fn playing(app: &App) -> Option<String> {
+    app.current().map(|s| s.title.clone())
+}
+
+fn played(fx: &[Effect]) -> Option<PathBuf> {
+    fx.iter().find_map(|e| match e {
+        Effect::Play { path, .. } => Some(path.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn enter_plays_and_continues_through_the_shown_list() {
+    let mut app = app_with(5);
+    typ(&mut app, "jj");
+    let fx = press(&mut app, Key::Enter);
+    assert_eq!(played(&fx), Some(PathBuf::from("/m/Song 02.m4a")));
+    assert!(app.playing);
+    update(&mut app, Msg::Ended);
+    assert_eq!(playing(&app).as_deref(), Some("Song 03"));
+}
+
+#[test]
+fn search_narrows_the_list_and_enter_plays_within_it() {
+    let mut app = app_with(12);
+    typ(&mut app, "/1");
+    assert_eq!(app.visible.len(), 3); // 01, 10, 11
+    press(&mut app, Key::Enter);
+    assert!(app.overlay.is_none());
+    press(&mut app, Key::Enter);
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+    update(&mut app, Msg::Ended);
+    assert_eq!(playing(&app).as_deref(), Some("Song 10"));
+    // Esc clears the search and keeps the playing song in view.
+    press(&mut app, Key::Esc);
+    assert_eq!(app.visible.len(), 12);
+    assert_eq!(
+        app.selected_song().map(|s| s.title.as_str()),
+        Some("Song 01")
+    );
+}
+
+#[test]
+fn letters_typed_into_text_fields_are_text_not_keys() {
+    let mut app = app_with(3);
+    // Search.
+    typ(&mut app, "/");
+    let fx = typ(&mut app, "jklhq");
+    assert!(fx.is_empty());
+    assert_eq!(app.search.text, "jklhq");
+    press(&mut app, Key::Esc);
+    // Every field of the add drawer.
+    typ(&mut app, "a");
+    for _ in 0..5 {
+        let fx = typ(&mut app, "jklhq");
+        assert!(fx.iter().all(|e| !matches!(e, Effect::Quit(_))));
+        press(&mut app, Key::Tab);
+    }
+    match &app.overlay {
+        Overlay::Add(f) => assert!(f.fields.iter().all(|f| f.text == "jklhq")),
+        o => panic!("add drawer closed: {o:?}"),
+    }
+    press(&mut app, Key::Esc);
+    // Rename.
+    typ(&mut app, "R");
+    update(&mut app, Msg::Key(KeyPress::ctrl('u')));
+    let fx = typ(&mut app, "jklhq");
+    assert!(fx.is_empty());
+    let fx = press(&mut app, Key::Enter);
+    assert_eq!(
+        fx,
+        vec![Effect::RenameFile {
+            path: PathBuf::from("/m/Song 00.m4a"),
+            title: "jklhq".into()
+        }]
+    );
+    // The music folder in settings.
+    typ(&mut app, ",");
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Key(KeyPress::ctrl('u')));
+    let fx = typ(&mut app, "jklhq");
+    assert!(fx.is_empty());
+    let fx = press(&mut app, Key::Enter);
+    assert!(matches!(&fx[..], [Effect::SaveSettings(s)] if s.library_label == "jklhq"));
+}
+
+#[test]
+fn random_plays_the_whole_library_shuffled() {
+    let mut app = app_with(20);
+    typ(&mut app, "/1");
+    press(&mut app, Key::Enter);
+    let fx = typ(&mut app, "x");
+    assert!(played(&fx).is_some());
+    assert!(app.queue.shuffle);
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(playing(&app).unwrap());
+    for _ in 0..19 {
+        update(&mut app, Msg::Ended);
+        seen.insert(playing(&app).unwrap());
+    }
+    assert_eq!(seen.len(), 20, "a round plays every song once");
+}
+
+#[test]
+fn back_goes_through_played_songs_and_restarts_after_three_seconds() {
+    let mut app = app_with(5);
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Ended);
+    update(&mut app, Msg::Ended);
+    assert_eq!(playing(&app).as_deref(), Some("Song 02"));
+    update(&mut app, Msg::Position(10.0));
+    let fx = typ(&mut app, "p");
+    assert!(fx.contains(&Effect::Seek(0.0)));
+    assert_eq!(playing(&app).as_deref(), Some("Song 02"));
+    update(&mut app, Msg::Position(1.0));
+    typ(&mut app, "p");
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+    typ(&mut app, "p");
+    assert_eq!(playing(&app).as_deref(), Some("Song 00"));
+    typ(&mut app, "n");
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+}
+
+#[test]
+fn play_next_goes_first_in_order_added() {
+    let mut app = app_with(6);
+    press(&mut app, Key::Enter);
+    typ(&mut app, "jjjjje"); // Song 05
+    press(&mut app, Key::Up);
+    typ(&mut app, "e"); // Song 04
+    assert!(app.notice.as_ref().unwrap().text.contains("plays next"));
+    typ(&mut app, "n");
+    assert_eq!(playing(&app).as_deref(), Some("Song 05"));
+    typ(&mut app, "n");
+    assert_eq!(playing(&app).as_deref(), Some("Song 04"));
+    typ(&mut app, "n");
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+}
+
+#[test]
+fn next_view_jumps_and_removes() {
+    let mut app = app_with(6);
+    press(&mut app, Key::Enter);
+    press(&mut app, Key::Tab);
+    assert!(app.next_in_place());
+    press(&mut app, Key::Down); // Song 02
+    typ(&mut app, "d");
+    assert_eq!(app.upcoming()[1].1.title, "Song 03");
+    press(&mut app, Key::Enter);
+    assert_eq!(playing(&app).as_deref(), Some("Song 03"));
+}
+
+#[test]
+fn repeat_off_stops_after_the_last_song_and_one_repeats() {
+    let mut app = app_with(2);
+    typ(&mut app, "rr");
+    assert_eq!(app.queue.repeat, Repeat::Off);
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Ended);
+    let fx = update(&mut app, Msg::Ended);
+    assert!(fx.contains(&Effect::Stop));
+    assert!(!app.playing);
+    // Space starts again from the beginning.
+    let fx = typ(&mut app, " ");
+    assert_eq!(played(&fx), Some(PathBuf::from("/m/Song 00.m4a")));
+    typ(&mut app, "r");
+    assert_eq!(app.queue.repeat, Repeat::All);
+    typ(&mut app, "r");
+    update(&mut app, Msg::Ended);
+    assert_eq!(playing(&app).as_deref(), Some("Song 00"));
+    typ(&mut app, "n");
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+}
+
+#[test]
+fn seeking_stays_inside_the_song_and_past_the_end_moves_on() {
+    let mut app = app_with(3);
+    press(&mut app, Key::Enter);
+    update(
+        &mut app,
+        Msg::Started {
+            path: PathBuf::from("/m/Song 00.m4a"),
+            duration: Some(100.0),
+        },
+    );
+    update(&mut app, Msg::Position(2.0));
+    let fx = press(&mut app, Key::Left);
+    assert!(fx.contains(&Effect::Seek(0.0)));
+    update(&mut app, Msg::Position(80.0));
+    let fx = update(&mut app, Msg::Key(KeyPress::shift(Key::Right)));
+    assert!(played(&fx).is_some(), "{fx:?}");
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+}
+
+#[test]
+fn volume_is_perceptual_and_saved_after_a_moment() {
+    let mut app = app_with(1);
+    let fx = typ(&mut app, "-");
+    assert_eq!(app.volume, 65);
+    assert_eq!(fx, vec![Effect::SetVolume(0.65 * 0.65)]);
+    typ(&mut app, "++++++++++");
+    assert_eq!(app.volume, 100);
+    assert!(update(&mut app, Msg::Tick(0.5)).is_empty());
+    let fx = update(&mut app, Msg::Tick(1.5));
+    assert!(matches!(&fx[..], [Effect::SaveState(s)] if s.volume == 100));
+    assert!(update(&mut app, Msg::Tick(3.0)).is_empty());
+}
+
+#[test]
+fn opens_paused_at_the_saved_song() {
+    let mut i = init(80, 24);
+    i.state.song = Some(PathBuf::from("/m/Song 03.m4a"));
+    i.state.position = 42.0;
+    let mut app = App::new(i);
+    let fx = update(
+        &mut app,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: files(5),
+        },
+    );
+    assert_eq!(fx, vec![Effect::LoadPeaks(PathBuf::from("/m/Song 03.m4a"))]);
+    assert!(!app.playing);
+    assert_eq!(playing(&app).as_deref(), Some("Song 03"));
+    assert_eq!(app.selected_song().unwrap().title, "Song 03");
+    let fx = typ(&mut app, " ");
+    assert_eq!(
+        fx[0],
+        Effect::Play {
+            path: PathBuf::from("/m/Song 03.m4a"),
+            from: 42.0
+        }
+    );
+}
+
+#[test]
+fn songs_that_fail_are_skipped_and_all_failing_stops_once() {
+    let mut app = app_with(3);
+    press(&mut app, Key::Enter);
+    update(
+        &mut app,
+        Msg::PlayFailed {
+            path: PathBuf::from("/m/Song 00.m4a"),
+            reason: "not a sound file".into(),
+        },
+    );
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+    assert!(app.notice.as_ref().unwrap().text.contains("Skipped"));
+    update(
+        &mut app,
+        Msg::PlayFailed {
+            path: PathBuf::from("/m/Song 01.m4a"),
+            reason: "x".into(),
+        },
+    );
+    let fx = update(
+        &mut app,
+        Msg::PlayFailed {
+            path: PathBuf::from("/m/Song 02.m4a"),
+            reason: "x".into(),
+        },
+    );
+    assert!(fx.contains(&Effect::Stop));
+    assert!(!app.playing);
+    assert!(app
+        .notice
+        .as_ref()
+        .unwrap()
+        .text
+        .starts_with("None of the songs"));
+}
+
+#[test]
+fn a_lost_device_pauses_and_space_tries_again() {
+    let mut app = app_with(3);
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Position(30.0));
+    update(&mut app, Msg::DeviceLost);
+    assert!(!app.playing);
+    assert_eq!(app.position, 30.0);
+    let fx = typ(&mut app, " ");
+    assert_eq!(
+        fx[0],
+        Effect::ReopenAudio {
+            path: PathBuf::from("/m/Song 00.m4a"),
+            from: 30.0
+        }
+    );
+}
+
+#[test]
+fn no_device_at_start_still_shows_the_songs() {
+    let mut app = app_with(3);
+    update(&mut app, Msg::NoDevice("No sound device was found.".into()));
+    assert_eq!(app.visible.len(), 3);
+    assert!(ui::layout(&app).player.is_some());
+}
+
+#[test]
+fn pasting_a_link_opens_the_add_drawer_and_enter_downloads() {
+    let mut app = app_with(1);
+    let fx = update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
+    assert_eq!(
+        fx,
+        vec![Effect::LookUpLink("https://youtu.be/abcdefghijk".into())]
+    );
+    update(
+        &mut app,
+        Msg::LinkInfo(LinkInfo {
+            url: "https://youtu.be/abcdefghijk".into(),
+            title: "Kopi".into(),
+            channel: "Static".into(),
+            duration: Some(223.0),
+        }),
+    );
+    typ(&mut app, "1:30");
+    press(&mut app, Key::Tab);
+    typ(&mut app, "3:39");
+    let fx = press(&mut app, Key::Enter);
+    assert_eq!(
+        fx,
+        vec![Effect::StartDownload(DownloadRequest {
+            id: 1,
+            url: "https://youtu.be/abcdefghijk".into(),
+            title: "Kopi".into(),
+            artist: "Static".into(),
+            start: Some(90.0),
+            end: Some(219.0),
+        })]
+    );
+    assert_eq!(app.jobs.len(), 1);
+    // Quitting while it runs asks first.
+    let fx = typ(&mut app, "q");
+    assert!(fx.is_empty());
+    assert_eq!(app.overlay, Overlay::QuitWhileDownloading);
+    let fx = typ(&mut app, "n");
+    assert!(fx.is_empty());
+    update(
+        &mut app,
+        Msg::JobDone {
+            id: 1,
+            path: PathBuf::from("/m/Static - Kopi.m4a"),
+        },
+    );
+    assert_eq!(app.selected_song().unwrap().title, "Kopi");
+    assert!(app.notice.as_ref().unwrap().text.contains("Enter plays it"));
+}
+
+#[test]
+fn bad_times_are_explained_and_nothing_starts() {
+    let mut app = app_with(1);
+    typ(&mut app, "a");
+    update(&mut app, Msg::Paste("https://youtu.be/abcdefghijk".into()));
+    press(&mut app, Key::Tab);
+    press(&mut app, Key::Tab);
+    press(&mut app, Key::Tab);
+    typ(&mut app, "soon");
+    let fx = press(&mut app, Key::Enter);
+    assert!(fx.is_empty());
+    match &app.overlay {
+        Overlay::Add(f) => assert!(f.error.as_ref().unwrap().contains("is not a time")),
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn errors_stay_until_a_key_and_info_goes_after_four_seconds() {
+    let mut app = app_with(1);
+    update(&mut app, Msg::Error("That video is private.".into()));
+    update(&mut app, Msg::Tick(5.0));
+    assert!(app.notice.is_some());
+    press(&mut app, Key::Down);
+    assert!(app.notice.is_none());
+    typ(&mut app, "s");
+    update(&mut app, Msg::Tick(8.0));
+    assert!(app.notice.is_some());
+    update(&mut app, Msg::Tick(9.1));
+    assert!(app.notice.is_none());
+}
+
+#[test]
+fn deleting_the_playing_song_moves_on() {
+    let mut app = app_with(3);
+    press(&mut app, Key::Enter);
+    typ(&mut app, "d");
+    assert!(matches!(app.overlay, Overlay::Delete { .. }));
+    let fx = typ(&mut app, "y");
+    assert_eq!(
+        fx,
+        vec![Effect::DeleteFile(PathBuf::from("/m/Song 00.m4a"))]
+    );
+    update(&mut app, Msg::Deleted(PathBuf::from("/m/Song 00.m4a")));
+    assert_eq!(playing(&app).as_deref(), Some("Song 01"));
+    assert_eq!(app.songs.len(), 2);
+}
+
+#[test]
+fn a_rescan_keeps_the_selection_and_the_queue() {
+    let mut app = app_with(4);
+    typ(&mut app, "jj");
+    press(&mut app, Key::Enter);
+    let mut f = files(4);
+    f.insert(0, PathBuf::from("/m/Aaa.m4a"));
+    update(
+        &mut app,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: f,
+        },
+    );
+    assert_eq!(app.selected_song().unwrap().title, "Song 02");
+    update(&mut app, Msg::Ended);
+    assert_eq!(playing(&app).as_deref(), Some("Song 03"));
+}
+
+#[test]
+fn mouse_click_selects_and_double_click_plays() {
+    let mut app = app_with(5);
+    let l = ui::layout(&app).list.unwrap();
+    let click = |app: &mut App, now: f64| {
+        update(app, Msg::Tick(now));
+        update(
+            app,
+            Msg::Mouse(Mouse {
+                kind: MouseKind::Down,
+                column: 10,
+                row: l.y + 2,
+            }),
+        )
+    };
+    click(&mut app, 1.0);
+    assert_eq!(app.selected, 2);
+    assert!(!app.playing);
+    let fx = click(&mut app, 1.2);
+    assert_eq!(played(&fx), Some(PathBuf::from("/m/Song 02.m4a")));
+}
+
+#[test]
+fn b_leaves_playing_and_settings_change_the_sign_in() {
+    let mut app = app_with(2);
+    let fx = typ(&mut app, "b");
+    assert!(fx.is_empty());
+    press(&mut app, Key::Enter);
+    let fx = typ(&mut app, "b");
+    assert!(matches!(&fx[..], [Effect::Detach(_)]));
+    typ(&mut app, ",j");
+    let fx = press(&mut app, Key::Enter);
+    assert!(
+        matches!(&fx[..], [Effect::SaveSettings(s)] if s.sign_in.as_deref() == Some("Firefox"))
+    );
+}
