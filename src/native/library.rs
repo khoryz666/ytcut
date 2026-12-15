@@ -335,7 +335,9 @@ fn watch(rx: Receiver<PathBuf>, out: Sender<Msg>) {
         let now = match read_folder(d) {
             Ok(files) => files,
             Err(e) => {
-                if force {
+                // On the first read, or when a folder that had songs went away.
+                if force || !seen.is_empty() {
+                    seen.clear();
                     let _ = out.send(Msg::Library {
                         dir: d.clone(),
                         files: Vec::new(),
@@ -472,6 +474,31 @@ mod tests {
         assert_eq!(files.len(), 5000);
         assert_eq!(tags.len(), 5000);
         assert!(listed.as_millis() < 200, "listing took {listed:?}");
+    }
+
+    #[test]
+    fn a_folder_removed_while_watched_empties_the_list() {
+        let dir = std::env::temp_dir().join(format!("ytcut-gone-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let tone = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.m4a");
+        fs::copy(&tone, dir.join("Song.m4a")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let library = Library::start(tx);
+        library.scan(dir.clone());
+        let files = |rx: &Receiver<Msg>| loop {
+            match rx.recv_timeout(WATCH_EVERY * 4) {
+                Ok(Msg::Library { files, .. }) => return Some(files),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        };
+        assert_eq!(files(&rx).map(|f| f.len()), Some(1));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            files(&rx).map(|f| f.len()),
+            Some(0),
+            "the list still shows the song"
+        );
     }
 
     #[test]

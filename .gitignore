@@ -8,8 +8,6 @@
 *.m4v
 *.3gp
 *.ts
-# ...but not TypeScript sources
-!src/**/*.ts
 
 # audio
 *.mp3
@@ -32,11 +30,6 @@
 result
 result-*
 .direnv/
-
-# web build
-src/web/node_modules/
-src/web/dist/
-src/web/.vite/
 
 # rust
 target/

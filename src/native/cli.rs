@@ -161,7 +161,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             std::fs::create_dir_all(&settings.library_dir).ok();
             let data = background::data_dir()?;
             let Some(_lock) = single_instance(&data)? else {
-                bail!("ytcut is already open in another terminal");
+                bail!("already open in another terminal");
             };
             term::run(settings)?;
         }
@@ -761,4 +761,44 @@ fn status_line(app: &App) -> String {
         .map(|s| s.0 as usize)
         .unwrap_or(80);
     text::fit(&line, w.saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every line under "Quick commands" in the README must be a command
+    /// that parses, with its optional parts filled in.
+    #[test]
+    fn readme_quick_commands_parse() {
+        let readme = include_str!("../../README.md");
+        let block = readme
+            .split("### Quick commands")
+            .nth(1)
+            .and_then(|r| r.split("```").nth(1))
+            .expect("README has a Quick commands block");
+        let mut checked = 0;
+        for line in block.lines().skip(1) {
+            let command = line.split('#').next().unwrap_or_default().trim();
+            for one in command.split(" | ").filter(|c| !c.is_empty()) {
+                let args: Vec<String> = one
+                    .split_whitespace()
+                    .map(|w| {
+                        let w = w.trim_matches(|c| c == '[' || c == ']');
+                        match w {
+                            "<URL>" => "https://youtu.be/abcdefghijk".into(),
+                            "<NAME>" | "FILES..." => "song.m4a".into(),
+                            "N" => "Name".into(),
+                            w => w.into(),
+                        }
+                    })
+                    .collect();
+                if let Err(e) = Cli::try_parse_from(&args) {
+                    panic!("README: `{one}` does not parse: {e}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 10, "only {checked} commands found");
+    }
 }

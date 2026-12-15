@@ -105,16 +105,16 @@ The first download fetches two or three helper programs (yt-dlp, ffmpeg and deno
 
 Select a song and press `c`. It starts playing, and its waveform fills the drawer. Press `i` where the part you want starts and `o` where it ends, while you listen. `←` `→` nudge the marker in use by a second (`Tab` switches marker) and play what is around it: from a start, or the last second and a half up to an end. `z` zooms in to tenths of a second, `space` plays the whole part, and `Enter` saves it as a new song, `Artist - Title (1.30-2.42).m4a`, next to the original, which stays as it is. `Esc` goes back to what was playing.
 
-Cutting needs ffmpeg; if it is missing, ytcut offers to fetch it (about 80 MB). m4a, mp3 and ogg are cut without converting, flac and wav are written again losslessly; for any other format ytcut asks before converting. The same works without the interface: `ytcut cut "Artist - Title.m4a" --start 1:30 --end 2:42`.
+Cutting needs ffmpeg; if it is missing, ytcut offers to fetch it (about 65 MB). m4a, mp3 and ogg are cut without converting, flac and wav are written again losslessly; for any other format ytcut asks before converting. The same works without the interface: `ytcut cut "Artist - Title.m4a" --start 1:30 --end 2:42`.
 
 ### Quick commands (no interface)
 
 ```
 ytcut add  <URL> [--name N] [--start 1:30] [--end 2:00]   # download audio
-ytcut play [FILES...] [--shuffle] [--repeat] [--background]   # play files or the library; --background detaches
+ytcut play [FILES...] [--shuffle] [--start 1:30] [--background]   # play files or the library; --background detaches
 ytcut pause | ytcut next | ytcut stop                         # control the background player
 ytcut status [--json]                                         # what the background player is playing
-ytcut list [DIR]                                              # list the library
+ytcut list                                                    # list the library
 ytcut info <URL>                                              # title + duration
 ytcut cut  <NAME> --start 1:30 [--end 2:42] [--name N]        # save part of a song as a new song
 ytcut rm <NAME>                                               # delete

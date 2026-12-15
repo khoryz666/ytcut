@@ -554,7 +554,7 @@ fn cut(app: &App, buf: &mut Buffer, y: u16, h: u16, view: &CutView) {
     // What to do next, or where saving stands.
     let message = match view.stage {
         Stage::NeedsFfmpeg => Some((
-            "Cutting needs ffmpeg, a helper program of about 80 MB.".to_string(),
+            "Cutting needs ffmpeg, a helper program of about 65 MB.".to_string(),
             TEXT,
         )),
         Stage::NeedsConversion => Some((

@@ -67,6 +67,7 @@ dt { font-weight: 700; padding-right: 16px; }
 .hint { margin: 6px 0 0; font-size: 14px; }
 #install > p { margin: 0 0 16px; }
 
+.steps + p { margin: 18px 0 0; max-width: 72ch; }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 14px; max-width: 72ch; }
 .steps li { counter-increment: step; display: grid; grid-template-columns: 2.2em 1fr; }
 .steps li::before { content: counter(step) "."; font-weight: 700; }

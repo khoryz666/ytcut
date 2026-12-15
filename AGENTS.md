@@ -23,24 +23,27 @@ One published crate, `ytcut`, containing a library and a binary, plus an unpubli
 
 ```
 src/lib.rs          crate root; `native` modules are behind a cargo feature
-src/app.rs          App state, Msg, Effect, update(); no I/O
+src/app.rs          App state, Msg, Effect, update(); no I/O (app/cut.rs: cutting by ear)
 src/queue.rs        play order, shuffle, repeat, history; pure
-src/ui/             render(&App, &mut Frame); pure
+src/keys.rs         the key table; pure
+src/field.rs        text fields; pure
+src/text.rs         widths in terminal cells, names, times; pure
+src/ui/             render(&App, &mut Frame) and draw(); pure
 src/native/         audio, downloads, tools, library scan, config, CLI, terminal loop
 src/main.rs         thin binary; requires the `native` feature
 demo/               browser demo; excluded from the workspace, has its own Cargo.lock
-site/               hand-written website files, from task 9 onward; docs/ holds the website until then
-docs/diagrams/      architecture.drawio.svg and flow.drawio.svg, from task 10 onward
+site/               the website around the demo, built with trunk; docs/ holds the old site until the first deploy
+docs/diagrams/      architecture.drawio.svg and flow.drawio.svg, explained in docs/ARCHITECTURE.md
 ```
 
 Rules that keep it working:
 
-- `app`, `queue` and `ui` must compile for `wasm32-unknown-unknown` with `--no-default-features`. No threads, files, processes, environment variables or sockets there.
+- `app`, `queue`, `keys`, `field`, `text` and `ui` must compile for `wasm32-unknown-unknown` with `--no-default-features`. No threads, files, processes, environment variables or sockets there.
 - `std::time::Instant::now()` and `SystemTime::now()` panic on that target. Time and random seeds enter through messages or parameters, never by asking the system.
 - The UI never blocks. Network, disk scans, decoding and child processes run on worker threads and report back through a channel as `Msg`.
 - State changes happen in `update()`. Rendering reads state and changes nothing.
-- The browser demo uses the same `app` and `ui` code as the real program. Until task 9, docs/demo.js is a temporary JavaScript preview; do not extend it.
-- A change that adds, removes or renames a module, thread, outside program or user-visible step also updates the diagrams, in the same commit. Edit them with draw.io, never by hand in the SVG.
+- The browser demo uses the same `app` and `ui` code as the real program.
+- A change that adds, removes or renames a module, thread, outside program or user-visible step also updates the diagrams, in the same commit. Edit them with draw.io, never by hand in the SVG, and run `scripts/check-diagrams.sh`.
 
 ## Interface design
 

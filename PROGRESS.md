@@ -311,3 +311,11 @@ Surprises: the library thread polls and watches the folder rather than scanning 
 Checked: both files rendered to PNG and looked at after every change (clipped text, overlaps, arrows through boxes fixed); the exported SVGs re-opened with draw.io and exported again give pixel-identical pictures; GitHub-style dark page shows the white background; the three actions traced through the finished diagrams. The flow has 27 boxes, a little over "about 25", because each failure ends in its own message box.
 
 **You check:** open both files on GitHub, then in app.diagrams.net. Move a box, save, and confirm that the picture changes too.
+
+## Task 11 — done
+
+Inspected the release build in tmux (every key in every view, sizes from 40x10 to 300x80, NO_COLOR, TERM=linux, broken and deleted files, a deleted folder, 5,000 songs, kill -9, two copies, the sound server going away, the background player) and read the README, `--help`, the website and the error messages. The findings are in INSPECTION.md, kept as you asked: nine are fixed, worst first, each behaviour fix with a test that failed before it (`an_added_song_plays_next_also_after_going_back`, `going_back_does_not_list_a_song_twice`, `a_folder_removed_while_watched_empties_the_list`, `a_kept_search_shows_how_many_songs_it_shows`, `readme_quick_commands_parse`); five small ones are listed and left. After the fixes I repeated the install from a clean clone and the key run in tmux.
+
+Could not test here: a clean Debian container (its package mirrors are not reachable), downloads from YouTube (not reachable), a folder without read permission (root), ssh and real sound. Listed in INSPECTION.md.
+
+**You check:** read INSPECTION.md, then listen to a few songs with headphones and try `e` after `p`.

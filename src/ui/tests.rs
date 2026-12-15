@@ -657,3 +657,23 @@ mod snapshot {
         cut,
     }
 }
+
+#[test]
+fn a_kept_search_shows_how_many_songs_it_shows() {
+    let mut app = playing(100, 30, SONGS, 142);
+    typ(&mut app, "/ma");
+    press(&mut app, Key::Enter);
+    let top = text_of(&app).lines().nth(1).unwrap_or_default().to_string();
+    let shown = app.visible.len();
+    assert!(shown < 142);
+    assert!(
+        top.ends_with(&format!("{shown} of 142 songs")),
+        "header: {top:?}"
+    );
+    press(&mut app, Key::Esc);
+    assert!(text_of(&app)
+        .lines()
+        .nth(1)
+        .unwrap_or_default()
+        .ends_with("142 songs"));
+}

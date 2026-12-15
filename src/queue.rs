@@ -322,13 +322,13 @@ impl Queue {
                 return Some(id);
             }
         }
-        if let Some(e) = self.forward.pop() {
-            self.leave_current();
-            return Some(self.set(e.id, e.at));
-        }
         if let Some(id) = self.added.pop_front() {
             self.leave_current();
             return Some(self.set(id, None));
+        }
+        if let Some(e) = self.forward.pop() {
+            self.leave_current();
+            return Some(self.set(e.id, e.at));
         }
         if self.next_index() < self.order.len() && !self.finished {
             self.leave_current();
@@ -385,7 +385,8 @@ impl Queue {
         self.forget_positions();
     }
 
-    /// `e`: play this song next, after other songs added the same way.
+    /// `e`: play this song next, after other songs added the same way and
+    /// before any song left behind with `p`.
     pub fn add_next(&mut self, id: Id) {
         self.added.push_back(id);
     }
@@ -393,14 +394,21 @@ impl Queue {
     /// The songs that will play, in order, as far as this round goes.
     pub fn upcoming(&self) -> Vec<(Source, Id)> {
         let mut out = Vec::new();
-        for (i, e) in self.forward.iter().enumerate().rev() {
-            out.push((Source::Forward(i), e.id));
-        }
         for (i, &id) in self.added.iter().enumerate() {
             out.push((Source::Added(i), id));
         }
+        for (i, e) in self.forward.iter().enumerate().rev() {
+            out.push((Source::Forward(i), e.id));
+        }
         if !self.finished {
-            for (i, &id) in self.order.iter().enumerate().skip(self.next_index()) {
+            // Songs left behind with `p` play from their own place in the
+            // order, and the order carries on after the last of them.
+            let from = self
+                .forward
+                .iter()
+                .filter_map(|e| e.at.map(|at| at + 1))
+                .fold(self.next_index(), usize::max);
+            for (i, &id) in self.order.iter().enumerate().skip(from) {
                 out.push((Source::Order(i), id));
             }
         }
@@ -617,6 +625,31 @@ mod tests {
         assert_eq!(q.upcoming()[0].1, 7);
         assert_eq!(q.advance(true), Some(7));
         assert_eq!(q.advance(true), Some(3));
+    }
+
+    #[test]
+    fn an_added_song_plays_next_also_after_going_back() {
+        let mut q = Queue::new(3);
+        q.start(ids(10), 0);
+        assert_eq!(q.advance(false), Some(1));
+        assert_eq!(q.back(1.0), Back::Play(0));
+        q.add_next(7);
+        assert_eq!(q.then(), Some(7));
+        assert_eq!(q.upcoming()[0].1, 7);
+        assert_eq!(q.advance(true), Some(7));
+        assert_eq!(q.advance(true), Some(1), "then the song left with p");
+    }
+
+    #[test]
+    fn going_back_does_not_list_a_song_twice() {
+        let mut q = Queue::new(3);
+        q.start(ids(10), 0);
+        q.advance(false);
+        q.advance(false);
+        q.back(1.0);
+        q.back(1.0);
+        let next: Vec<Id> = q.upcoming().iter().map(|&(_, id)| id).collect();
+        assert_eq!(next, ids(10)[1..].to_vec());
     }
 
     #[test]

@@ -311,7 +311,15 @@ fn main_screen(app: &App, buf: &mut Buffer, l: &Layout) {
         } else {
             put(buf, M, 1, "ytcut", bold);
             if app.loaded {
-                right(buf, list_w - M, 1, &count(app.songs.len()), st(MUTED, BG));
+                // A search kept with Enter still hides songs: say so.
+                let kept =
+                    !matches!(app.overlay, Overlay::Search) && !app.search.text.trim().is_empty();
+                let label = if kept {
+                    format!("{} of {}", app.visible.len(), count(app.songs.len()))
+                } else {
+                    count(app.songs.len())
+                };
+                right(buf, list_w - M, 1, &label, st(MUTED, BG));
             }
         }
     }
