@@ -1,0 +1,14 @@
+# Build the website and the demo: cd site && trunk build --release --public-url /ytcut/
+[build]
+target = "index.html"
+dist = "dist"
+filehash = true
+
+[watch]
+ignore = ["dist", "node_modules", "test-results", "tests"]
+
+# Fills in the version, the keys and the first picture in the built page.
+[[hooks]]
+stage = "post_build"
+command = "cargo"
+command_arguments = ["run", "--quiet", "--manifest-path", "../demo/Cargo.toml", "--bin", "site"]

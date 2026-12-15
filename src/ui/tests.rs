@@ -32,6 +32,11 @@ const SONGS: &[(&str, &str, &str)] = &[
     ("Quiet Machines", "Odd Harbour", "5:11"),
 ];
 
+/// The demo on the website starts with these twelve songs, in the order its
+/// folder lists them ("Artist - Title" file names). demo/ checks that its
+/// first screen is this snapshot.
+const DEMO: [usize; 12] = [9, 6, 2, 1, 5, 11, 0, 8, 4, 10, 3, 7];
+
 /// Songs the wide screen shows after the first 18.
 const MORE: &[(&str, &str, &str)] = &[
     ("Harbour Lights", "Odd Harbour", "3:27"),
@@ -523,6 +528,10 @@ fn state(name: &str, w: u16, h: u16) -> App {
             app
         }
         "five_songs" => library(w, h, &SONGS[..5], 5),
+        "demo" => {
+            let songs: Vec<_> = DEMO.iter().map(|&i| SONGS[i]).collect();
+            library(w, h, &songs, songs.len())
+        }
         "five_hundred_songs" => library(w, h, SONGS, 500),
         "playing" => playing(w, h, SONGS, 142),
         "paused" => {
@@ -631,6 +640,7 @@ mod snapshot {
     snapshots! {
         empty,
         five_songs,
+        demo,
         five_hundred_songs,
         playing,
         paused,

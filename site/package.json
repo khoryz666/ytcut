@@ -1,0 +1,11 @@
+{
+  "name": "ytcut-site-tests",
+  "private": true,
+  "description": "Browser tests for the website and its demo. Run after trunk build --release --public-url /ytcut/.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1"
+  }
+}

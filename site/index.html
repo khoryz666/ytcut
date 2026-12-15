@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytcut, a terminal music player that cuts songs</title>
+<meta name="description" content="Play your music folder from the keyboard. Add audio from YouTube and keep only the part you want. Try the real interface in your browser.">
+<meta name="theme-color" content="#8fb8de">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ytcut, a terminal music player that cuts songs">
+<meta property="og:description" content="Play your music folder from the keyboard. Add audio from YouTube and keep only the part you want.">
+<meta property="og:url" content="https://khoryz666.github.io/ytcut/">
+<meta property="og:image" content="https://khoryz666.github.io/ytcut/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The ytcut player in a terminal, playing a song with its waveform below the list">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://khoryz666.github.io/ytcut/">
+<link data-trunk rel="icon" href="favicon.svg" type="image/svg+xml">
+<link data-trunk rel="copy-file" href="logo.svg">
+<link data-trunk rel="copy-file" href="preview.png">
+<link data-trunk rel="copy-dir" href="fonts">
+<link rel="preload" href="fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link data-trunk rel="css" href="style.css">
+<link data-trunk rel="rust" href="../demo/Cargo.toml" data-bin="ytcut-demo" data-wasm-opt="z" data-type="main">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><img src="logo.svg" alt="ytcut" width="179" height="56"></h1>
+    <p class="lead">A music player for the terminal that plays your music folder from the keyboard, adds songs from YouTube and keeps only the part you want.</p>
+  </header>
+
+  <main>
+    <section class="demo" aria-labelledby="demo-title">
+      <h2 class="sr" id="demo-title">Try it</h2>
+      <div class="try">
+        <button class="main" id="try" type="button">Try it</button>
+        <p class="keys-only">Then press <kbd>x</kbd> to play something, <kbd>?</kbd> for all keys.</p>
+      </div>
+      <div class="player">
+        <div id="screen" tabindex="0" role="application" aria-roledescription="music player" aria-label="ytcut, running in this page. Keyboard controlled: x plays a random song, question mark lists the keys, Esc gives the keyboard back to the page.">
+<pre class="picture" aria-hidden="true">{{picture}}</pre>
+        </div>
+      </div>
+      <div class="buttons" aria-label="Player buttons">
+        <button type="button" data-key="x">Random</button>
+        <button type="button" data-key=" ">Play/pause</button>
+        <button type="button" data-key="n">Next</button>
+        <button type="button" data-key="/">Search</button>
+        <button type="button" data-key="a">Add</button>
+      </div>
+      <input id="type" class="sr" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type into the player">
+      <p class="sr" id="demo-live" aria-live="polite"></p>
+      <p class="note" id="demo-note" tabindex="-1" aria-live="polite">The real ytcut interface, built for the browser. Songs and artists are invented, the music is made in the page, and nothing is downloaded. Delete and rename last until you reload.</p>
+    </section>
+
+    <section id="install">
+      <h2>Install</h2>
+      <p>Version {{version}}. Every way installs the same program.</p>
+      <dl>
+        <dt>Cargo</dt>
+        <dd><div class="copy"><code>cargo install ytcut --locked</code><button type="button" data-copy="cargo install ytcut --locked">Copy</button></div><p class="hint">Needs Rust 1.89 or newer. On Debian and Ubuntu, first run <code>sudo apt install build-essential pkg-config libasound2-dev</code>.</p></dd>
+        <dt>Nix</dt>
+        <dd><div class="copy"><code>nix profile install github:khoryz666/ytcut/v{{version}}</code><button type="button" data-copy="nix profile install github:khoryz666/ytcut/v{{version}}">Copy</button></div><p class="hint">Brings yt-dlp, ffmpeg and deno along.</p></dd>
+        <dt>Download</dt>
+        <dd><div class="copy"><code>curl -L https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-unknown-linux-gnu.tar.gz | tar xz</code><button type="button" data-copy="curl -L https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-unknown-linux-gnu.tar.gz | tar xz">Copy</button></div>
+          <p class="hint">Other systems:
+            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-aarch64-unknown-linux-gnu.tar.gz">Linux on ARM</a>,
+            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-aarch64-apple-darwin.tar.gz">macOS on Apple silicon</a>,
+            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-pc-windows-msvc.exe">Windows</a>.</p></dd>
+      </dl>
+    </section>
+
+    <section>
+      <h2>Keep the part you want</h2>
+      <ol class="steps">
+        <li><span>Press <kbd>a</kbd> and paste a YouTube link, or press <kbd>c</kbd> on a song you have.</span></li>
+        <li><span>Listen, and press <kbd>i</kbd> where your part starts and <kbd>o</kbd> where it ends.</span></li>
+        <li><span>Press <kbd>Enter</kbd>. The part is saved as a new song; the original stays as it was.</span></li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Keys</h2>
+      <div class="keys">{{keys}}</div>
+    </section>
+  </main>
+
+  <footer>
+    <a href="https://github.com/khoryz666/ytcut">Source code</a>
+    <a href="https://github.com/khoryz666/ytcut/releases">Releases</a>
+    <a href="https://crates.io/crates/ytcut">crates.io</a>
+    <a href="https://github.com/khoryz666/ytcut/issues">Report a problem</a>
+  </footer>
+</div>
+<script>
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.setAttribute('aria-label', 'Copy ' + b.dataset.copy);
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; }
+    catch { getSelection().selectAllChildren(b.previousElementSibling); return; }
+    setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+  });
+}
+</script>
+</body>
+</html>

@@ -173,6 +173,18 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 | `src/update.rs` | daily check for a newer release |
 | `src/config.rs` | settings in `config.toml` |
 
+### Website
+
+The website in `site/` runs the real interface in the browser: `demo/` compiles the same `app` and `ui` code to WebAssembly with simulated files, downloads and sound. Build and test it with [trunk](https://trunkrs.dev) and Node:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd site && trunk serve                            # http://127.0.0.1:8080
+trunk build --release --public-url /ytcut/ && npm ci && npx playwright test
+```
+
+The [Website workflow](.github/workflows/pages.yml) publishes it to GitHub Pages from release tags.
+
 ## Release
 
 Releases are made by a person: write the changelog entry, run `scripts/release.sh X.Y.Z`, and push the tag it makes. The [release workflow](.github/workflows/release.yml) checks, builds, creates the GitHub release and publishes to crates.io. [RELEASING.md](RELEASING.md) has the exact steps and the one-time setup.

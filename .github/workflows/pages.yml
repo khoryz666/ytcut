@@ -1,0 +1,96 @@
+name: Website
+
+# Builds the website in site/ with its demo and publishes it to GitHub Pages.
+# A pull request only builds and tests it; the result can be downloaded from
+# the run's artifacts. The repository's Pages source must be "GitHub Actions".
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [site/**, demo/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRUNK_VERSION: 0.22.2
+  TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c rustfmt,clippy -t wasm32-unknown-unknown
+          rustup default stable
+      - name: Trunk
+        run: |
+          curl -sSLf -o trunk.tar.gz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  trunk.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin" && tar xzf trunk.tar.gz -C "$HOME/.local/bin" trunk
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Demo checks
+        working-directory: demo
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked
+      - name: Build
+        working-directory: site
+        run: trunk build --release --locked --public-url /ytcut/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Browser tests
+        working-directory: site
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Size
+        working-directory: site/dist
+        run: |
+          total=0
+          for f in *.wasm *.js *.css index.html fonts/*; do
+            total=$((total + $(gzip -9c "$f" | wc -c)))
+          done
+          echo "The page loads $((total / 1024)) KB compressed."
+          test "$total" -lt 614400
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: site/test-results/
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website
+          path: site/dist/
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/dist/
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

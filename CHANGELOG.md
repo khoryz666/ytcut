@@ -16,6 +16,7 @@ All notable changes to ytcut are listed here. The format follows
 - `ytcut doctor` lists the helper programs and their versions, the sound device, the folders ytcut uses and the background player, and says what to do when something is wrong.
 - `ytcut pause`, `ytcut next` and `ytcut status [--json]` control the background player; `ytcut play` with nothing else resumes it.
 - `ytcut completions <shell>` prints shell completions.
+- The website has a working demo of the real interface, with invented songs, generated music and simulated downloads, and is published from each release.
 - Helper programs are downloaded for Arm Linux and Windows on Arm too, and macOS is supported; where a helper has no official download, ytcut names the package to install.
 
 ### Changed

@@ -1,0 +1,99 @@
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-700.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+
+/* The colours of AGENTS.md: ACCENT for the page, BG for text and the player. */
+:root {
+  --bg: #231a17;
+  --accent: #8fb8de;
+  --text: #efe6da;
+  --line: #5f8bb5;
+  /* Font size and row height of the player. Rows are a little lower than
+     the block characters (1.32 em), so that waveforms have no gaps. */
+  --cell: 15px;
+  --row: 19px;
+  --rows: 30;
+}
+* { box-sizing: border-box; }
+html { background: var(--accent); -webkit-text-size-adjust: 100%; }
+body { margin: 0; color: var(--bg); font: 400 16px/1.65 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
+.wrap { width: min(1240px, 100% - 48px); margin-inline: auto; }
+a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--bg); outline-offset: 3px; }
+code, kbd { font: inherit; }
+kbd { font-weight: 700; }
+
+header { padding: 28px 0 8px; }
+h1 { margin: 0; line-height: 0; }
+h1 img { height: 40px; width: auto; }
+.lead { margin: 14px 0 0; max-width: 62ch; text-wrap: pretty; }
+h2 { margin: 0 0 20px; font-size: 22px; line-height: 1.3; }
+h3 { margin: 0 0 8px; font-size: 16px; }
+section { margin-top: 72px; }
+section.demo { margin-top: 20px; }
+
+.try { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 14px; }
+.try p { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.main, .buttons button { min-height: 44px; padding: 0 22px; border: 0; border-radius: 4px; background: var(--bg); color: var(--text); font-weight: 700; }
+.main:hover, .buttons button:hover { background: #40312a; }
+
+/* The player: the program draws the rows; the page sets their size. */
+.player { background: var(--bg); border-radius: 6px; padding: 10px 12px; }
+.player:focus-within { outline: 3px solid var(--bg); outline-offset: 4px; }
+#screen { height: calc(var(--row) * var(--rows)); overflow: hidden; color: var(--text); font-size: var(--cell); line-height: var(--row); }
+#screen:focus { outline: none; }
+/* !important wins over the backend's own measuring style. */
+#screen > pre:not(.picture), #screen > pre:not(.picture) span, #screen_ratzilla_grid pre, #screen_ratzilla_grid span { line-height: var(--row) !important; }
+#screen pre { margin: 0; font: inherit; white-space: pre; }
+#screen_ratzilla_grid { cursor: default; user-select: text; }
+#screen_ratzilla_grid pre { display: flex; }
+#screen_ratzilla_grid span { flex: none; }
+.picture { overflow: hidden; }
+
+.buttons { display: none; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.buttons button { flex: 1 1 30%; padding: 0 8px; }
+.note { margin: 14px 0 0; max-width: 80ch; font-size: 14px; }
+.note:focus { outline: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+input.sr { font-size: 16px; opacity: 0; }
+
+dl { margin: 0; display: grid; grid-template-columns: 9em minmax(0, 1fr); }
+dt, dd { margin: 0; padding: 14px 0; border-top: 1px solid var(--line); }
+dt { font-weight: 700; padding-right: 16px; }
+.copy { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.copy code { overflow-wrap: anywhere; }
+.copy button { flex: none; min-height: 44px; margin: -10px 0; padding: 0 4px; border: 0; background: none; text-decoration: underline; text-underline-offset: 4px; }
+.hint { margin: 6px 0 0; font-size: 14px; }
+#install > p { margin: 0 0 16px; }
+
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 14px; max-width: 72ch; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 2.2em 1fr; }
+.steps li::before { content: counter(step) "."; font-weight: 700; }
+
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 28px 40px; }
+.keys dl { grid-template-columns: 6em minmax(0, 1fr); }
+.keys dt, .keys dd { padding: 5px 0; border: 0; }
+.keys dt { font-weight: 400; }
+
+footer { margin-top: 80px; padding: 22px 0 44px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 24px; }
+footer a { padding: 10px 0; }
+
+@media (max-width: 1100px) { :root { --cell: 14px; --row: 18px; } }
+@media (max-width: 900px), (pointer: coarse) {
+  .buttons { display: flex; }
+  :root { --rows: 24; }
+}
+@media (max-width: 640px) {
+  :root { --cell: 12.5px; --row: 16px; }
+  .wrap { width: calc(100% - 28px); }
+  .player { padding: 6px; }
+  .keys-only { display: none; }
+  dl { grid-template-columns: minmax(0, 1fr); }
+  dd { border-top: 0; padding-top: 0; }
+  dt { padding-bottom: 4px; }
+  section { margin-top: 56px; }
+}
+
+/* The picture before the demo loads is 100 columns: make it fit. */
+.picture { line-height: 1.27; font-size: min(1em, calc((min(1240px, 100vw - 48px) - 24px) / 60.5)); }
