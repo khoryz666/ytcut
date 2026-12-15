@@ -3,17 +3,54 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::library::{clean_name, MAX_NAME_BYTES};
 use crate::tools::Tools;
 
-/// Where yt-dlp keeps unfinished files, inside the music folder. Emptied at startup.
+/// Where yt-dlp keeps unfinished files, inside the music folder. Every download
+/// gets its own folder in here, holding a locked file while the download runs.
 pub const TEMP_DIR: &str = ".ytcut-tmp";
+const OWNER_LOCK: &str = "owner.lock";
+
+static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
+
+/// A download's own temporary folder, removed when dropped. The lock inside it
+/// tells other ytcut processes that the folder is still in use.
+struct TempDir {
+    path: PathBuf,
+    _lock: fs::File,
+}
+
+impl TempDir {
+    fn create(out: &Path) -> io::Result<TempDir> {
+        let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{}-{n}", std::process::id());
+        let path = out.join(TEMP_DIR).join(name);
+        fs::create_dir_all(&path)?;
+        let lock = fs::File::create(path.join(OWNER_LOCK))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        Ok(TempDir { path, _lock: lock })
+    }
+
+    /// The folder relative to the music folder, as yt-dlp's `-P temp:` wants it.
+    fn relative(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{TEMP_DIR}/{name}")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // Leftovers would only waste space; the next start removes them anyway.
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -53,9 +90,26 @@ pub struct StartOptions {
     pub end: String,
 }
 
-/// Remove unfinished downloads from `.ytcut-tmp`.
-pub fn clean_temp(out: &Path) {
-    let _ = fs::remove_dir_all(out.join(TEMP_DIR));
+/// Remove the temporary folders of downloads whose ytcut is no longer running.
+/// A folder whose lock someone still holds belongs to a running download.
+pub fn clean_stale_temp(out: &Path) {
+    let Ok(entries) = fs::read_dir(out.join(TEMP_DIR)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let in_use = fs::OpenOptions::new()
+            .write(true)
+            .open(path.join(OWNER_LOCK))
+            .is_ok_and(|lock| lock.try_lock().is_err());
+        if !in_use {
+            // A folder that cannot be removed now is tried again at the next start.
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 /// Title, duration and thumbnail URL, for preview.
@@ -130,7 +184,17 @@ pub fn start(
         })
         .unwrap_or_default();
 
-    let mut cmd = download_command(tools, out, &name, &opts.start, &opts.end, browser);
+    let temp =
+        TempDir::create(out).map_err(|e| format!("Could not create a temporary folder: {e}"))?;
+    let mut cmd = download_command(
+        tools,
+        out,
+        &temp.relative(),
+        &name,
+        &opts.start,
+        &opts.end,
+        browser,
+    );
     cmd.arg(&opts.url);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -203,6 +267,7 @@ pub fn start(
         let _ = err_handle.join();
 
         let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        drop(temp);
         let mut jobs = jobs_clone.lock().unwrap();
         if let Some(job) = jobs.get_mut(id) {
             if ok && job.message.is_empty() {
@@ -262,6 +327,7 @@ fn base_yt_dlp(tools: &Tools, out: &Path, browser: Option<&str>) -> Command {
 fn download_command(
     tools: &Tools,
     out: &Path,
+    temp: &str,
     name: &str,
     start: &str,
     end: &str,
@@ -292,7 +358,7 @@ fn download_command(
             "download:PROGRESS %(progress._percent_str)s",
         ])
         .args(["--print", "after_move:SAVED %(filepath)s"])
-        .args(["-P", &format!("temp:{TEMP_DIR}")])
+        .args(["-P", &format!("temp:{temp}")])
         .args([
             "-f",
             "bestaudio/best",
@@ -465,6 +531,25 @@ mod tests {
         for bad in ["-1", "inf", "NaN", "1:2:3:4", "1::2"] {
             assert!(seconds(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn stale_temp_folders_go_and_running_ones_stay() {
+        let out = std::env::temp_dir().join(format!("ytcut-temp-{}", std::process::id()));
+        let running = TempDir::create(&out).unwrap();
+        let stale = out.join(TEMP_DIR).join("1-0");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join(OWNER_LOCK), "").unwrap();
+        fs::write(stale.join("part.m4a.part"), "x").unwrap();
+
+        clean_stale_temp(&out);
+        assert!(running.path.is_dir());
+        assert!(!stale.exists());
+
+        let path = running.path.clone();
+        drop(running);
+        assert!(!path.exists());
+        fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]
