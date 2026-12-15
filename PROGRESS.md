@@ -319,3 +319,14 @@ Inspected the release build in tmux (every key in every view, sizes from 40x10 t
 Could not test here: a clean Debian container (its package mirrors are not reachable), downloads from YouTube (not reachable), a folder without read permission (root), ssh and real sound. Listed in INSPECTION.md.
 
 **You check:** read INSPECTION.md, then listen to a few songs with headphones and try `e` after `p`.
+
+## Task 12 — done (prepared, nothing submitted)
+
+`nix/nixpkgs/package.nix` is the file for `pkgs/by-name/yt/ytcut/package.nix`, and `nix/nixpkgs/README.md` explains every line and the questions reviewers may ask. The manual steps are in HANDOVER.md.
+
+- No `ytcut` exists in that nixpkgs tree. Open pull requests could not be searched here (GitHub's API is not reachable); search https://github.com/NixOS/nixpkgs/pulls?q=ytcut before submitting.
+- Built against that nixpkgs with this branch's files standing in for the `v0.5.0` tag: vendoring (`cargoHash` computed from the real Cargo.lock), the build, 138 tests, completions and man page, the wrapper, and `versionCheckHook` printing `ytcut 0.5.0` all passed. `ytcut doctor` from the result finds yt-dlp and deno from nixpkgs on PATH. `nixfmt` 1.5.0 changed nothing.
+- `hash` is empty, because the tag will point at the release commit; `nix-update ytcut --version 0.5.0` fills it in after the release.
+- Not run here: `nixpkgs-review` (it needs a full nixpkgs checkout and builds every package that changes) and the update script against an older version (GitHub's source archives cannot be downloaded from this machine). Both are steps in HANDOVER.md.
+
+**You check:** read `nix/nixpkgs/README.md` and explain each line of `package.nix` without it.
