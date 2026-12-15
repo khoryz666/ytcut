@@ -195,6 +195,17 @@ impl Queue {
         }
     }
 
+    /// Play `order` as this round, exactly in that order. Tests use it to
+    /// set up a known shuffle.
+    #[cfg(test)]
+    pub(crate) fn play_in_order(&mut self, order: Vec<Id>) {
+        self.base = order.clone();
+        self.order = order;
+        if let Some(&id) = self.order.first() {
+            self.set(id, Some(0));
+        }
+    }
+
     /// Shuffle the whole list and start at once.
     pub fn random(&mut self, all: Vec<Id>) -> Option<Id> {
         self.leave_current();

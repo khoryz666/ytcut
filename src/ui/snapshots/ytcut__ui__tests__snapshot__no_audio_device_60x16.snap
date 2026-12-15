@@ -1,0 +1,19 @@
+---
+source: src/ui/tests.rs
+expression: text_of(& app)
+---
+
+   ytcut                                        142 songs
+
+   Paper Lanterns                                    4:03
+   Station After Rain                                3:43
+   Low Tide Radio                                    3:32
+   Every Window Lit                                  4:18
+   Rain on a Tin Roof                               58:10
+   Kopi and Static                                   2:57
+
+   No sound device was found. You can still add songs.
+
+
+
+   space play    x random    / search    ? keys

@@ -26,3 +26,19 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  # The app, its state and its drawing must build without the terminal and
+  # audio parts, so the web demo can use them.
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo check --lib --no-default-features --locked --target wasm32-unknown-unknown
+      - name: The pure part uses no terminal, audio, files, threads or clock
+        run: |
+          if grep -rnE "crossterm|rodio|std::(fs|thread|process|net)|Instant::now|SystemTime" src/app.rs src/app src/queue.rs src/keys.rs src/field.rs src/text.rs src/ui; then
+            echo "Found I/O in the pure part (lines above)."; exit 1
+          fi

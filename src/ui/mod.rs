@@ -1,6 +1,8 @@
 //! Drawing. `render` reads the state and changes nothing.
 
 mod drawer;
+#[cfg(test)]
+mod tests;
 pub mod theme;
 pub mod wave;
 
@@ -446,7 +448,12 @@ fn song_row(
     } else {
         r.saturating_sub(width(&len) as u16 + 1)
     };
-    let tw = title_end.saturating_sub(M + 1) as usize;
+    // Two cells between title and artist, one before the length.
+    let tw = if with_artist {
+        title_end.saturating_sub(M + 2)
+    } else {
+        title_end.saturating_sub(M + 1)
+    } as usize;
     put_match(buf, M, y, &fit(title, tw), base, query, playing);
     if with_artist {
         let aw = r.saturating_sub(8 + ac) as usize;
@@ -477,7 +484,8 @@ fn song_list(app: &App, buf: &mut Buffer, list: crate::ui::ListArea) {
     {
         let Some(s) = app.song(id) else { continue };
         let y = list.y + (i - app.top) as u16;
-        let selected = i == app.selected;
+        // The settings drawer is not about the selected song.
+        let selected = i == app.selected && !matches!(app.overlay, Overlay::Settings(_));
         song_row(
             buf,
             y,
@@ -577,7 +585,8 @@ fn jobs(app: &App, buf: &mut Buffer, l: &Layout) {
         put(buf, x, y, &fit(&job.title, 14), st(TEXT, BG));
         let bar_x = x + 14 + 3;
         let pct = format!("{}%", (job.progress * 100.0).round() as u32);
-        let end = (w - M).saturating_sub(6);
+        // The percentage is right-aligned in four cells after one space.
+        let end = (w - M).saturating_sub(4);
         if bar_x >= end {
             continue;
         }
@@ -606,7 +615,7 @@ fn player(app: &App, buf: &mut Buffer, p: PlayerArea) {
     let n = w - 2 * M;
     let Some(song) = app.current() else {
         if let Some(reason) = &app.no_device {
-            let msg = format!("{reason} You can still look through songs and add new ones.");
+            let msg = format!("{reason} You can still add songs.");
             put(buf, M, p.y, &fit(&msg, n as usize), st(MUTED, BG));
         }
         return;
@@ -655,7 +664,8 @@ fn player(app: &App, buf: &mut Buffer, p: PlayerArea) {
         right(buf, w - M, p.time_y, &text::time(len), st(MUTED, BG));
     }
     let mut flags = Vec::new();
-    if app.queue.shuffle {
+    // The next songs show "shuffled" in their own heading.
+    if app.queue.shuffle && !app.show_next {
         flags.push("shuffled");
     }
     match app.queue.repeat {
@@ -689,8 +699,21 @@ fn empty_library(app: &App, buf: &mut Buffer, list: ListArea) {
     let mut y = list.y;
     if room >= 17 {
         y = list.y + 3;
+        // The lower part, a slice cut off, is drawn in the accent colour.
         for (i, line) in LOGO.iter().enumerate() {
-            put(buf, M, y + i as u16, line, st(TEXT, BG));
+            let y = y + i as u16;
+            match line.split_once(' ') {
+                _ if i >= 7 => {
+                    put(buf, M, y, line, st(ACCENT, BG));
+                }
+                Some((head, tail)) => {
+                    let x = put(buf, M, y, head, st(TEXT, BG));
+                    put(buf, x + 1, y, tail, st(ACCENT, BG));
+                }
+                None => {
+                    put(buf, M, y, line, st(TEXT, BG));
+                }
+            }
         }
         y += LOGO.len() as u16 + 1;
     }
