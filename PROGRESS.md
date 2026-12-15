@@ -85,3 +85,29 @@ Designer review, five weakest points found in the captures, all fixed:
 Before and after captures (text) are in the report at the end of these tasks.
 
 You check (not possible here): real speakers, and shrinking a real terminal window slowly; tmux resizes between 200x50, 140x34, 100x30 and 60x16 drew without wrapping or overlap.
+
+## Task 5 — done
+
+Much of the download flow already existed after tasks 2 to 4 (lookup with one `--dump-json`, slicing fields, link parsing, `ba[ext=m4a]/ba`, `after_move` path, two jobs at a time, error sentences, `ytcut add`). This task finished the rest:
+
+- Helpers are found or fetched only when a link is first looked up or downloaded. A working copy on PATH comes first (checked with `--version`), ytcut's own copy second, a download last. Downloads show name, size and progress in the drawer as in design/helpers, and the song continues by itself. With all helpers present, the interface knows at start without the network. Decision: the fetch starts when a link is pasted, because the lookup itself needs yt-dlp; deno is shown too, so the drawer says "three helper programs" when all three are missing.
+- Decision: ureq now uses the system's certificates and the HTTPS_PROXY variable, so helper downloads also work behind company proxies (this is how it was tested here).
+- Real run (release build, PATH without any helper): yt-dlp, ffmpeg and deno were downloaded from GitHub with live progress ("42 of 65 MB"), checked against their published checksums and installed; the next start found them at once. Capture `helpers-real-a`.
+- Already in the library: the video ID is read from the comment tag; the drawer says "Already in your library. Enter plays it." and Enter plays it.
+- `X` stops a download after asking ("Stop downloading X? y stop, n keep, Tab next download"). The keys page lists `X` only while something downloads, so the keys design still matches.
+- Playlist links say "Only this video is downloaded, not the playlist." in the drawer.
+- The thumbnail is saved as cover art: yt-dlp converts it to JPEG with ffmpeg, ytcut puts it in the tags with lofty. No extra tool.
+- Fixed: two downloads with the same name finishing together could overwrite each other in the copy fallback; the move now never overwrites and takes the next free name. The empty temporary folder no longer stays in the music folder.
+- Fixed: proxy and tunnel failures were reported as "yt-dlp is out of date" because yt-dlp adds "please report this issue"; network failures are checked first now.
+- Design tests: add and helpers match design/add.ans and design/helpers.ans cell by cell.
+
+Tests (`src/native/downloads/fake.rs`, Linux): a fake yt-dlp script (`tests/fake-yt-dlp.sh`) covers success with a non-ASCII title, tags and cover; slow progress; each error of item 11; an unknown error with its log; network errors retried twice; two downloads finishing together; cancelling, which ends the script and its child and removes the temporary files. `real_download_and_slice` is `#[ignore]`d and needs YouTube.
+
+Slice measurement (local, ffmpeg stream copy as yt-dlp does with `--download-sections`): codec stays AAC and the bitrate is unchanged (78.4 vs 78.5 kb/s for the test tone; packets are copied). Length is within one AAC frame (23 ms) of the request. Players that read the MP4 edit list (ffmpeg) start exactly on time; ytcut's own decoder starts 10 to 23 ms early. Written in the README.
+
+Could not test here: YouTube is blocked in this container, so no real download or slice ran (helpers were fetched for real, the lookup failed with "No connection to YouTube", as it should). Commands to run on your machine:
+
+    ytcut add "https://youtu.be/<a video>" --start 0:30 --end 1:00
+    cargo test --release -- --ignored real_download_and_slice
+
+You check: paste a real link, keep 0:30 to 1:00, press Enter, and listen to the start and end of the result. Also check with ffprobe that the result is `aac` at the source's bitrate.

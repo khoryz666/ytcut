@@ -283,6 +283,7 @@ fn add(
     let r = downloads::download(
         &tools,
         &settings.library_dir,
+        &store::cache_dir().join("logs"),
         &req,
         settings.sign_in.as_deref(),
         &cancel,

@@ -29,24 +29,36 @@ Linux needs ALSA (`libasound2`) and PulseAudio/PipeWire installed — both are p
 
 ## Use it
 
-Run `ytcut` with no arguments to open the terminal interface. Your songs are read from your Music folder automatically; change the folder later with `/settings` or `/dir <path>`.
+Run `ytcut` to open the player. It lists the songs in your Music folder; press `,` to choose another folder.
 
-| Key | Action |
+| Key | Does |
 |---|---|
-| `↑`/`↓` or `j`/`k` | move selection |
-| `Tab` | switch pane (Library ↔ Queue) |
-| `Enter` | play the selected song |
-| `space` / `n` / `p` | play/pause, next, previous |
-| `s` / `r` | shuffle, repeat-one |
-| `/` | command palette |
-| `?` | full help |
-| `d` | delete the selected song |
-| `o` | open YouTube in your browser (sign in) |
-| `q` / `Esc` | back / quit |
+| `Enter` | play from the selected song |
+| `space` | pause |
+| `n` `p` | next, previous |
+| `←` `→` | back, forward 5 s |
+| `-` `+` | volume |
+| `s` / `r` | shuffle / repeat: all, one, off |
+| `x` | play random |
+| `/` | search |
+| `a` | add from YouTube (pasting a link does the same) |
+| `e` | play next |
+| `R` / `d` | rename / delete |
+| `X` | stop a download |
+| `Tab` | show what is next |
+| `b` | quit, keep playing |
+| `q` | quit |
+| `?` | all keys |
 
-The command palette (`/`) covers everything else: `/add <url>`, `/background` (alias `/bg`), `/stop`, `/search <query>`, `/refresh`, `/settings`, `/dir <path>`, `/update`, `/help`, `/quit`.
+### Adding a song
 
-To keep only part of a song, type the **Start** and **End** times (like `1:30`) in the Add dialog (`/add`) before downloading. Songs are saved as audio (`.m4a`); existing files are never overwritten.
+Press `a`, paste a link and press Enter. ytcut looks the link up while you type, fills in the title and artist (both can be changed), and downloads in the background while you keep listening. Links from youtube.com, youtu.be, music.youtube.com and Shorts work; a `t=` in the link becomes the suggested start. For a video in a playlist, only that video is downloaded.
+
+To keep only part of a song, type a start and an end: `90`, `1:30` and `1:02:03.5` all work, and the drawer shows how long the part is. Songs are saved as `Artist - Title.m4a`, a part as `Artist - Title (1.30-2.42).m4a`. An existing file is never overwritten. The source link is kept in the song's comment tag, so pasting it again offers to play the song you already have.
+
+The first download fetches two or three helper programs (yt-dlp, ffmpeg and deno) unless they are already installed. The drawer shows their progress, and the song downloads as soon as they are ready.
+
+**Quality.** YouTube usually offers the audio as AAC, and ytcut keeps that stream as it is, without converting it, also when keeping a part. A part is cut without converting too, so its start and end land within one AAC frame of the times typed: in tests, 10 to 23 ms early in ytcut's own player, and exact in players that read the MP4 edit list, such as ffmpeg-based ones. Only a video that has no AAC stream, which offers Opus alone, is converted to AAC at the highest quality setting.
 
 ### Quick commands (no interface)
 
@@ -66,11 +78,11 @@ The library folder is set in `~/.config/ytcut/config.toml` (Linux) / `%APPDATA%\
 
 Nothing to do. On start, ytcut checks for a new version and installs patch releases silently; for minor/major releases it tells you to run `ytcut update`. yt-dlp updates itself before downloads. Set `YTCUT_DISABLE_AUTOUPDATE=1` (or `autoupdate = "off"` in config.toml) to turn this off.
 
-Rust dependencies update themselves monthly: [Dependabot](.github/dependabot.yml) opens pull requests for the crates and GitHub Actions, CI verifies them, and passing updates are merged automatically. The pinned Nix toolchain is refreshed the same way by [`flake-update.yml`](.github/workflows/flake-update.yml). ffmpeg and Deno are not part of that — ytcut uses the copies already on your system, and any it downloads are refreshed every six months. yt-dlp keeps itself current because YouTube breaks old versions.
+Rust dependencies update themselves monthly: [Dependabot](.github/dependabot.yml) opens pull requests for the crates and GitHub Actions, CI verifies them, and passing updates are merged automatically. The pinned Nix toolchain is refreshed the same way by [`flake-update.yml`](.github/workflows/flake-update.yml). ffmpeg and Deno are not part of that: ytcut uses the copies already on your system, and downloads its own only when there are none. yt-dlp keeps itself current because YouTube breaks old versions.
 
 ## If YouTube asks you to sign in
 
-Press `o` in the interface to open YouTube in your normal browser, sign in there, then try again. ytcut reads that browser's cookies (`--cookies-from-browser`), so it needs a Chromium-based browser — Chrome, Chromium, Edge, Brave or Vivaldi. Pick one with `/settings`, or set `YTCUT_BROWSER`.
+ytcut never reads browser cookies unless you ask it to. When YouTube asks for a sign-in, or a video is age-restricted, ytcut says so. Then choose a browser under YouTube sign-in in settings (`,`): Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera or Safari. ytcut then uses that browser's YouTube sign-in for downloads (`--cookies-from-browser`), and remembers the choice.
 
 ## Uninstall
 

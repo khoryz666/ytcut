@@ -146,6 +146,28 @@ pub fn write_tags(path: &Path, title: &str, artist: &str, comment: &str) -> Resu
         .map_err(|e| e.to_string())
 }
 
+/// Put a JPEG picture in a file's tags as its front cover.
+pub fn write_cover(path: &Path, jpeg: Vec<u8>) -> Result<(), String> {
+    use lofty::picture::{MimeType, Picture, PictureType};
+    let mut file = Probe::open(path)
+        .and_then(|p| p.read())
+        .map_err(|e| e.to_string())?;
+    if file.primary_tag().is_none() {
+        let kind = file.primary_tag_type();
+        file.insert_tag(Tag::new(kind));
+    }
+    let tag = file.primary_tag_mut().ok_or("this file cannot hold tags")?;
+    tag.remove_picture_type(PictureType::CoverFront);
+    tag.push_picture(
+        Picture::unchecked(jpeg)
+            .pic_type(PictureType::CoverFront)
+            .mime_type(MimeType::Jpeg)
+            .build(),
+    );
+    file.save_to_path(path, WriteOptions::default())
+        .map_err(|e| e.to_string())
+}
+
 /// `base.ext` in `dir`, or `base 2.ext`, `base 3.ext` if taken. Never an existing file.
 pub fn free_name(dir: &Path, base: &str, ext: &str, except: Option<&Path>) -> PathBuf {
     let mut n = 1;

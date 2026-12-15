@@ -39,7 +39,14 @@ impl TempDir {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let name = format!("{}-{n}", std::process::id());
         let path = out.join(TEMP_DIR).join(name);
-        fs::create_dir_all(&path)?;
+        // Another download may remove the empty parent at the same moment.
+        let mut tries = 0;
+        while let Err(e) = fs::create_dir_all(&path) {
+            tries += 1;
+            if tries == 5 {
+                return Err(e);
+            }
+        }
         let lock = fs::File::create(path.join(OWNER_LOCK))?;
         lock.try_lock().map_err(io::Error::other)?;
         Ok(TempDir { path, _lock: lock })
@@ -50,6 +57,11 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         // Leftovers would only waste space; the next start removes them anyway.
         let _ = fs::remove_dir_all(&self.path);
+        // The shared parent goes too once it is empty, so that nothing is
+        // left in the music folder.
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::remove_dir(parent);
+        }
     }
 }
 
@@ -369,15 +381,14 @@ pub fn file_base(req: &DownloadRequest, fallback_title: &str) -> String {
 pub fn download(
     tools: &Tools,
     dir: &Path,
+    logs: &Path,
     req: &DownloadRequest,
     browser: Option<&str>,
     cancel: &Cancel,
     mut progress: impl FnMut(f64),
 ) -> Result<PathBuf, String> {
     parse_link(&req.url)?;
-    let log_path = store::cache_dir()
-        .join("logs")
-        .join(format!("download-{}.log", req.id));
+    let log_path = logs.join(format!("download-{}.log", req.id));
     let mut attempt = 0;
     loop {
         attempt += 1;
@@ -418,6 +429,8 @@ fn download_once(
         ])
         .args(["--print", "after_move:SAVED %(filepath)s"])
         .args(["--print", "before_dl:TITLE %(title)s"])
+        // The cover: yt-dlp converts the thumbnail with ffmpeg, ytcut puts it in the tags.
+        .args(["--write-thumbnail", "--convert-thumbnails", "jpg"])
         .arg("-P")
         .arg(&temp.path)
         // Keep an AAC stream as it is; convert only when there is none.
@@ -499,31 +512,61 @@ fn download_once(
         req.artist.trim(),
         req.url.trim(),
     );
+    if let Some(jpeg) = cover(&temp.path) {
+        let _ = library::write_cover(&file, jpeg);
+    }
     let ext = file
         .extension()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let target = free_name(dir, &file_base(req, &title), &ext, None);
-    move_file(&file, &target).map_err(|e| {
-        (
-            format!("Could not save the song: {}.", store::plain_io(&e)),
-            false,
-        )
-    })?;
+    // Another download may take the same name at the same moment: then the
+    // next free name is tried.
+    let base = file_base(req, &title);
+    let target = loop {
+        let target = free_name(dir, &base, &ext, None);
+        match move_file(&file, &target) {
+            Ok(()) => break target,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err((
+                    format!("Could not save the song: {}.", store::plain_io(&e)),
+                    false,
+                ))
+            }
+        }
+    };
     progress(1.0);
     Ok(target)
 }
 
+/// The thumbnail yt-dlp wrote next to the song, if any.
+fn cover(dir: &Path) -> Option<Vec<u8>> {
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg")))
+        .and_then(|p| fs::read(p).ok())
+}
+
 /// Rename, or copy when the folders are on different disks. Never overwrites.
 fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    if to.exists() {
-        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    match fs::hard_link(from, to) {
+        Ok(()) => return fs::remove_file(from),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
     }
-    if fs::hard_link(from, to).is_ok() {
-        return fs::remove_file(from);
+    let mut src = fs::File::open(from)?;
+    let mut dst = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    if let Err(e) = io::copy(&mut src, &mut dst) {
+        drop(dst);
+        let _ = fs::remove_file(to);
+        return Err(e);
     }
-    fs::copy(from, to)?;
     fs::remove_file(from)
 }
 
@@ -677,7 +720,8 @@ fn manage(
                 let _ = out.send(Msg::JobStarted(req.id));
                 let id = req.id;
                 let r = get().and_then(|t| {
-                    download(&t, &dir, &req, browser.as_deref(), &cancel, |p| {
+                    let logs = store::cache_dir().join("logs");
+                    download(&t, &dir, &logs, &req, browser.as_deref(), &cancel, |p| {
                         let _ = out.send(Msg::JobProgress { id, progress: p });
                     })
                 });
@@ -690,6 +734,9 @@ fn manage(
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod fake;
 
 #[cfg(test)]
 mod tests {
