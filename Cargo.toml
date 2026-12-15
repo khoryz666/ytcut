@@ -2,6 +2,9 @@
 name = "ytcut"
 version = "0.4.4"
 edition = "2021"
+description = "Terminal music player that downloads songs from YouTube and keeps the part you want"
+license = "MIT"
+repository = "https://github.com/khoryz666/ytcut"
 
 [dependencies]
 anyhow = "1"
