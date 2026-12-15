@@ -279,3 +279,35 @@ Not done yet, on purpose: the old website in `docs/` (index.html, demo.js, style
 Pages setting: in the repository's Settings → Pages, set Source to "GitHub Actions" before the first run of the Website workflow (the first `v0.5.0` tag or a manual run). Until then the old site from `docs/` keeps being served.
 
 **You check:** open the page on your phone and on your laptop, and play a song without reading any instructions.
+
+## Task 10 — done
+
+Diagrams: `docs/diagrams/architecture.drawio.svg` and `docs/diagrams/flow.drawio.svg`, written as uncompressed draw.io XML (one page, `html=0` labels) and exported with draw.io 32.6.10 (`drawio --no-sandbox -x -f svg --embed-diagram -u --theme light --border 24`). The intermediate `.drawio` files are deleted; the `.drawio.svg` files are the source. `docs/ARCHITECTURE.md` shows both with alt text, explains how a key becomes sound and lists the modules; the README's stale file table under "Develop" now links to it. `scripts/check-diagrams.sh` runs in CI (new `diagrams` job): valid XML, root `<svg>` with a `content` attribute holding one uncompressed mxfile page, at least one edge connected at both ends, no foreignObject, no HTML labels, and every `*.rs` name in a diagram must exist under `src/` or `demo/src/`. It was tested against a wrong file name, a missing `content`, a foreignObject and broken XML.
+
+Plain look, as you asked: black text and lines on a white background set inside the diagram, no colours. The kit's colours (ACCENT for the core, TAIL for failures) are replaced by a heavy border around the shared core and by labelled "no", "fails" and "message" arrows in the flow. Helvetica 12 and 14 px, 10 px grid, right-angled connectors, no icons.
+
+Inventory (what the diagrams may show):
+
+- Core modules (no I/O, build for wasm): `src/app.rs`, `src/app/cut.rs`, `src/queue.rs`, `src/keys.rs`, `src/field.rs`, `src/text.rs`, `src/ui/` (`mod.rs` render()/draw(), `drawer.rs`, `theme.rs`, `wave.rs`).
+- Native modules: `src/native/{term,cli,audio,library,peaks,downloads,cut,tools,store,control,background,update,doctor}.rs`; effects are carried out in `Outside::run`, `src/native/mod.rs:61-113`.
+- Browser runner: `demo/src/web.rs`, `sim.rs`, `synth.rs`, `lib.rs`.
+- Threads: terminal keys `term.rs:79`; audio `audio.rs:48`; library `library.rs:304`; peaks `peaks.rs:30`; downloads `downloads.rs:639`, one per job `downloads.rs:685`, `742`, `759`, `789`, yt-dlp stderr reader `downloads.rs:508`; control socket `control.rs:116`, one per connection `control.rs:121`; update check `update.rs:121`; background player events `cli.rs:568` and keys `cli.rs:643`.
+- Channels (`mpsc`): main loop `term.rs:166`; audio `audio.rs:47`; library `library.rs:303`; peaks `peaks.rs:29`; downloads `downloads.rs:637` and job results `downloads.rs:719`; control replies `control.rs:147`; background player `cli.rs:564-565`.
+- Child processes: yt-dlp `downloads.rs:281` (lookup with `--dump-json`, download with `--download-sections`), `yt-dlp -U` `tools.rs:517`, version checks `tools.rs:203`, ffmpeg for cuts `cut.rs:141`, `taskkill` on Windows `downloads.rs:393`, the background player `background.rs:21`/`44`. yt-dlp starts deno and ffmpeg itself.
+- Files: settings `config_dir/config.toml` `store.rs:88`; state `state_dir/state.toml` `store.rs:184`, `215`; handover `state_dir/handover-PID.json` `term.rs:242`; waveform cache `cache_dir/peaks` `peaks.rs:72`; update stamp `cache_dir/update-check` `update.rs:120`; single-instance lock `data_dir/ytcut.lock` `cli.rs:409`; download temp `.ytcut-tmp` in the music folder `downloads.rs:25`; cut temp `.ytcut-cut-PID-N.ext` `cut.rs:224`; music folder default `~/Music` `store.rs:47`; helpers in the data folder (`tools.rs`).
+- Local socket: `runtime_dir/ytcut.sock`, or the named pipe `ytcut-USER` on Windows, `control.rs:35`, `40`.
+- Network: YouTube through yt-dlp only; GitHub downloads `tools.rs:37-39` (yt-dlp, FFmpeg-Builds, deno); release check against `github.com/khoryz666/ytcut/releases` `update.rs:14`.
+
+Three actions traced:
+
+- `x`: terminal thread sends `Msg::Key` → `term.rs` main loop → `update()` → `Action::Random` (`app.rs:904`) → `App::random` asks `queue.rs:289` → `Effect::Play` (`app.rs:709`) → `Outside::run` → `audio.rs` thread → rodio → sound device; `Started`/position come back as `Msg`, then `render()`.
+- Add: `a`, paste → `Effect::LookUpLink` → downloads thread runs yt-dlp `--dump-json` → title and length as `Msg` → form with start and end checked in `add_key` (`app.rs:1068`) → `Effect::StartDownload` → tools found or fetched from GitHub → yt-dlp download into `.ytcut-tmp`, progress lines read → tags, cover and move into the music folder → library sees the new file. Every failure is a message on the form or in the list.
+- `b`, then `ytcut`: `Effect::Detach` (`app.rs:969`) → state and handover file saved (`term.rs:222-242`) → `background.rs` starts `ytcut play --handover FILE` → it answers JSON lines on the socket. The next `ytcut` calls `control::take_over` (`term.rs:143`), gets song, place and queue, plays on, and tells the background player to stop.
+
+Where AGENTS.md and the code differ (I drew the code): the core is not only `app`, `queue` and `ui` but also `keys.rs`, `field.rs`, `text.rs` and `app/cut.rs`; `ui` has `draw()` as well as `render()`; the lines about `docs/demo.js` and hand-written `site/` files are out of date since Task 9. The README's file table under "Develop" named files that no longer exist (`ui/render.rs`, `player.rs`, `config.rs`); it is replaced by the link. AGENTS.md is fixed in Task 11.
+
+Surprises: the library thread polls and watches the folder rather than scanning once; `ytcut play` runs its own copy of the app loop in `cli.rs`, so the background player is the same core without a screen; yt-dlp downloads into a hidden `.ytcut-tmp` folder inside the music folder, so a crash can leave files there (they are cleaned at the next start).
+
+Checked: both files rendered to PNG and looked at after every change (clipped text, overlaps, arrows through boxes fixed); the exported SVGs re-opened with draw.io and exported again give pixel-identical pictures; GitHub-style dark page shows the white background; the three actions traced through the finished diagrams. The flow has 27 boxes, a little over "about 25", because each failure ends in its own message box.
+
+**You check:** open both files on GitHub, then in app.diagrams.net. Move a box, save, and confirm that the picture changes too.

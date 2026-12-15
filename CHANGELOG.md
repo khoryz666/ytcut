@@ -18,6 +18,7 @@ All notable changes to ytcut are listed here. The format follows
 - `ytcut completions <shell>` prints shell completions.
 - The website has a working demo of the real interface, with invented songs, generated music and simulated downloads, and is published from each release.
 - Helper programs are downloaded for Arm Linux and Windows on Arm too, and macOS is supported; where a helper has no official download, ytcut names the package to install.
+- docs/ARCHITECTURE.md explains how ytcut is built, with a diagram of its parts and one of what happens when you use it.
 
 ### Changed
 

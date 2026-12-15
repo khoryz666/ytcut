@@ -160,18 +160,10 @@ Before a commit:
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+scripts/check-diagrams.sh    # after changing docs/diagrams
 ```
 
-| Path | What it holds |
-|---|---|
-| `src/main.rs` | CLI subcommands, single-instance lock |
-| `src/ui/` | the ratatui interface — `mod.rs` state & keys, `render.rs` drawing, plus `theme.rs`, `palette.rs`, `widgets.rs`, `text.rs` helpers |
-| `src/player.rs` | rodio playback: queue, seek, shuffle, repeat, shared key handling |
-| `src/downloads.rs` | yt-dlp: lookup, audio download, progress |
-| `src/library.rs` | list / delete / safe names |
-| `src/tools.rs` | download + verify yt-dlp, ffmpeg, deno; update ytcut's own yt-dlp |
-| `src/update.rs` | daily check for a newer release |
-| `src/config.rs` | settings in `config.toml` |
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the program is built, with a diagram of its parts and one of what happens when you use it.
 
 ### Website
 

@@ -57,6 +57,13 @@ jobs:
             echo "Found I/O in the pure part (lines above)."; exit 1
           fi
 
+  # The diagrams in docs/diagrams open in draw.io and name files that exist.
+  diagrams:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/check-diagrams.sh
+
   # What `cargo install ytcut` will build: only the files in the package.
   package:
     runs-on: ubuntu-latest
