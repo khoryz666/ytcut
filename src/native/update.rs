@@ -182,7 +182,7 @@ fn install_version(version: &Version, asset: &str, temp_dir: &Path) -> Result<()
     }
 
     #[cfg(unix)]
-    crate::tools::make_executable(&extracted_bin)?;
+    crate::native::tools::make_executable(&extracted_bin)?;
 
     self_replace::self_replace(&extracted_bin).context("failed to replace current binary")?;
 

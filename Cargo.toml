@@ -6,30 +6,80 @@ description = "Terminal music player that downloads songs from YouTube and keeps
 license = "MIT"
 repository = "https://github.com/khoryz666/ytcut"
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ytcut"
+path = "src/main.rs"
+required-features = ["native"]
+
+[features]
+default = ["native"]
+native = [
+    "dep:anyhow",
+    "dep:clap",
+    "dep:crossterm",
+    "dep:dirs",
+    "dep:flate2",
+    "dep:libc",
+    "dep:lofty",
+    "dep:lzma-rs",
+    "dep:open",
+    "dep:rodio",
+    "dep:cpal",
+    "dep:self-replace",
+    "dep:semver",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:tar",
+    "dep:toml",
+    "dep:ureq",
+    "dep:zip",
+    "ratatui/crossterm_0_29",
+]
+
 [dependencies]
-anyhow = "1"
-clap = { version = "4", features = ["derive", "env"] }
-crossterm = "0.28"
-dirs = "6"
-flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
-lzma-rs = "0.3"
-open = "5"
-ratatui = "0.29"
-rodio = "0.23"
-# Enable cpal's PulseAudio backend so audio routes through the system daemon
-# (PulseAudio/PipeWire) and follows the default sink, e.g. Bluetooth.
-cpal = { version = "0.18", features = ["pulseaudio"] }
-self-replace = "1"
-semver = "1"
-serde = { version = "1", features = ["derive"] }
-sha2 = "0.10"
-tar = "0.4"
-toml = "0.8"
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# The shared part (app, queue, ui) also builds for the browser, so ratatui
+# is used without its default terminal backend. `std` is needed there: without
+# it the wasm build fails to link on a missing critical-section symbol.
+ratatui = { version = "0.30", default-features = false, features = ["std"] }
+unicode-width = "0.2"
+
+anyhow = { version = "1", optional = true }
+clap = { version = "4", features = ["derive", "env"], optional = true }
+crossterm = { version = "0.29", optional = true }
+dirs = { version = "6", optional = true }
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"], optional = true }
+lofty = { version = "0.26", optional = true }
+lzma-rs = { version = "0.3", optional = true }
+open = { version = "5", optional = true }
+rodio = { version = "0.23", optional = true }
+self-replace = { version = "1", optional = true }
+semver = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+tar = { version = "0.4", optional = true }
+toml = { version = "0.8", optional = true }
+ureq = { version = "2", default-features = false, features = ["tls", "json"], optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { version = "0.2", optional = true }
+
+# PulseAudio routes sound through the desktop's sound server, so playback
+# follows the default output (for example Bluetooth headphones). It exists
+# only on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"], optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = { version = "0.18", optional = true }
+
+[dev-dependencies]
+insta = "1"
 
 [profile.release]
 strip = true

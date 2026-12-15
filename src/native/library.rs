@@ -1,0 +1,431 @@
+//! The music folder: reading it, watching it for changes, reading tags,
+//! renaming and deleting songs, and safe file names.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use lofty::config::{ParseOptions, WriteOptions};
+use lofty::prelude::*;
+use lofty::probe::Probe;
+use lofty::tag::Tag;
+
+use crate::app::{Msg, Tags};
+use crate::native::store::plain_io;
+
+pub const MAX_NAME_BYTES: usize = 200;
+
+/// Formats the decoder plays. Opus is left out: see the README.
+pub const AUDIO_EXTENSIONS: [&str; 8] = ["m4a", "mp3", "m4b", "aac", "ogg", "oga", "flac", "wav"];
+
+pub const VIDEO_EXTENSIONS: [&str; 9] = [
+    "mp4", "m4v", "mkv", "mov", "avi", "flv", "webm", "3gp", "ts",
+];
+
+/// How often the folder is looked at for changes made outside ytcut.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+/// Tags are sent in groups so that the list fills in without a redraw per file.
+const TAG_BATCH: usize = 200;
+
+pub fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+}
+
+/// A song in the folder by file name, refusing anything that is a path.
+pub fn find(out: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = out.join(name);
+    // Windows also treats `\\` and `C:` as path syntax.
+    let plain = !name.contains(['/', '\\', ':']) && !name.starts_with('.');
+    if !plain || !path.is_file() || !is_audio(&path) {
+        return Err(format!(
+            "{name} is not in {}.",
+            crate::native::store::label(out)
+        ));
+    }
+    Ok(path)
+}
+
+type Stamp = (u64, Option<SystemTime>);
+
+/// The songs in a folder, sorted by file name ignoring case, with what tells
+/// whether each one changed.
+fn read_folder(dir: &Path) -> io::Result<Vec<(PathBuf, Stamp)>> {
+    let mut files: Vec<(String, PathBuf, Stamp)> = fs::read_dir(dir)?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let path = entry.path();
+            if name.starts_with('.') || !is_audio(&path) {
+                return None;
+            }
+            // Follows links, so that a linked song counts.
+            let meta = fs::metadata(&path).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((
+                name.to_lowercase(),
+                path,
+                (meta.len(), meta.modified().ok()),
+            ))
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(files.into_iter().map(|(_, p, s)| (p, s)).collect())
+}
+
+/// The songs in a folder, sorted as the list shows them.
+pub fn list(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    Ok(read_folder(dir)?.into_iter().map(|(p, _)| p).collect())
+}
+
+/// Title, artist and length from a file's tags.
+pub fn read_tags(path: &Path) -> Tags {
+    let mut t = Tags {
+        path: path.to_path_buf(),
+        ..Tags::default()
+    };
+    let probe = Probe::open(path).map(|p| p.options(ParseOptions::new().read_cover_art(false)));
+    let Some(file) = probe
+        .ok()
+        .and_then(|p| p.guess_file_type().ok())
+        .and_then(|p| p.read().ok())
+    else {
+        return t;
+    };
+    let secs = file.properties().duration().as_secs_f64();
+    t.duration = (secs > 0.0).then_some(secs);
+    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        t.title = tag.title().map(|s| s.into_owned());
+        t.artist = tag.artist().map(|s| s.into_owned());
+    }
+    t
+}
+
+/// The comment tag, where downloads keep their source link.
+pub fn read_comment(path: &Path) -> Option<String> {
+    let file = Probe::open(path)
+        .ok()?
+        .options(ParseOptions::new().read_cover_art(false))
+        .read()
+        .ok()?;
+    let tag = file.primary_tag().or_else(|| file.first_tag())?;
+    tag.comment().map(|s| s.into_owned())
+}
+
+/// Write title, artist and comment tags. Empty values are left as they are.
+pub fn write_tags(path: &Path, title: &str, artist: &str, comment: &str) -> Result<(), String> {
+    let mut file = Probe::open(path)
+        .and_then(|p| p.read())
+        .map_err(|e| e.to_string())?;
+    if file.primary_tag().is_none() {
+        let kind = file.primary_tag_type();
+        file.insert_tag(Tag::new(kind));
+    }
+    let tag = file.primary_tag_mut().ok_or("this file cannot hold tags")?;
+    if !title.is_empty() {
+        tag.set_title(title.to_string());
+    }
+    if !artist.is_empty() {
+        tag.set_artist(artist.to_string());
+    }
+    if !comment.is_empty() {
+        tag.set_comment(comment.to_string());
+    }
+    file.save_to_path(path, WriteOptions::default())
+        .map_err(|e| e.to_string())
+}
+
+/// `base.ext` in `dir`, or `base 2.ext`, `base 3.ext` if taken. Never an existing file.
+pub fn free_name(dir: &Path, base: &str, ext: &str, except: Option<&Path>) -> PathBuf {
+    let mut n = 1;
+    loop {
+        let name = if n == 1 {
+            format!("{base}.{ext}")
+        } else {
+            format!("{base} {n}.{ext}")
+        };
+        let p = dir.join(name);
+        if !p.exists() || Some(p.as_path()) == except {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+/// The file name for a song: "Artist - Title" or "Title".
+pub fn song_name(title: &str, artist: &str) -> String {
+    let title = title.trim();
+    let artist = artist.trim();
+    if artist.is_empty()
+        || title
+            .to_lowercase()
+            .starts_with(&format!("{} - ", artist.to_lowercase()))
+    {
+        clean_name(title)
+    } else {
+        clean_name(&format!("{artist} - {title}"))
+    }
+}
+
+/// Give a song a new title: in its tags, and in its file name.
+pub fn rename(path: &Path, title: &str) -> Result<PathBuf, String> {
+    let tags = read_tags(path);
+    let tagged = write_tags(path, title, "", "").is_ok();
+    let artist = tags.artist.unwrap_or_else(|| {
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        crate::text::name_from_file(&stem).1
+    });
+    let base = song_name(title, &artist);
+    if base.is_empty() {
+        return Err("Type a name first.".into());
+    }
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let to = free_name(dir, &base, &ext, Some(path));
+    if to != path {
+        fs::rename(path, &to).map_err(|e| format!("Could not rename it: {}.", plain_io(&e)))?;
+    } else if !tagged {
+        return Err("Could not change the name in this file.".into());
+    }
+    Ok(to)
+}
+
+pub fn delete(path: &Path) -> Result<(), String> {
+    fs::remove_file(path).map_err(|e| format!("Could not delete it: {}.", plain_io(&e)))
+}
+
+/// Reads the music folder on its own thread and keeps watching it.
+pub struct Library {
+    tx: Sender<PathBuf>,
+}
+
+impl Library {
+    pub fn start(out: Sender<Msg>) -> Library {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("library".into())
+            .spawn(move || watch(rx, out))
+            .expect("could not start the library thread");
+        Library { tx }
+    }
+
+    /// Read `dir` now, and watch it from then on.
+    pub fn scan(&self, dir: PathBuf) {
+        let _ = self.tx.send(dir);
+    }
+}
+
+fn watch(rx: Receiver<PathBuf>, out: Sender<Msg>) {
+    let mut dir: Option<PathBuf> = None;
+    let mut seen: Vec<(PathBuf, Stamp)> = Vec::new();
+    let mut tags: HashMap<PathBuf, (Stamp, Tags)> = HashMap::new();
+    let mut force = false;
+    loop {
+        match rx.recv_timeout(WATCH_EVERY) {
+            Ok(d) => {
+                if dir.as_ref() != Some(&d) {
+                    seen.clear();
+                }
+                dir = Some(d);
+                force = true;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let Some(d) = &dir else { continue };
+        let now = match read_folder(d) {
+            Ok(files) => files,
+            Err(e) => {
+                if force {
+                    let _ = out.send(Msg::Library {
+                        dir: d.clone(),
+                        files: Vec::new(),
+                    });
+                    if e.kind() != io::ErrorKind::NotFound {
+                        let _ = out.send(Msg::Error(format!(
+                            "Could not read {}: {}.",
+                            crate::native::store::label(d),
+                            plain_io(&e)
+                        )));
+                    }
+                }
+                force = false;
+                continue;
+            }
+        };
+        if !force && now == seen {
+            continue;
+        }
+        force = false;
+        seen = now.clone();
+        let files = now.iter().map(|(p, _)| p.clone()).collect();
+        if out
+            .send(Msg::Library {
+                dir: d.clone(),
+                files,
+            })
+            .is_err()
+        {
+            return;
+        }
+        // Tags: known ones at once, the rest in groups as they are read.
+        let mut batch = Vec::new();
+        let mut fresh = Vec::new();
+        for (path, stamp) in &now {
+            match tags.get(path) {
+                Some((s, t)) if s == stamp => batch.push(t.clone()),
+                _ => fresh.push((path.clone(), *stamp)),
+            }
+        }
+        if !batch.is_empty() {
+            let _ = out.send(Msg::Tags(std::mem::take(&mut batch)));
+        }
+        for chunk in fresh.chunks(TAG_BATCH) {
+            // A newer request wins over finishing an old folder.
+            if let Ok(d) = rx.try_recv() {
+                dir = Some(d);
+                force = true;
+                seen.clear();
+                break;
+            }
+            let read: Vec<Tags> = chunk
+                .iter()
+                .map(|(p, s)| {
+                    let t = read_tags(p);
+                    tags.insert(p.clone(), (*s, t.clone()));
+                    t
+                })
+                .collect();
+            if out.send(Msg::Tags(read)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Make a name safe for a file on every system.
+pub fn clean_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if "/\\:*?\"<>|$".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = name.trim();
+    let known = |ext: &str| {
+        AUDIO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e))
+            || VIDEO_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e))
+    };
+    let name = match name.rsplit_once('.') {
+        Some((base, ext)) if known(ext) => base,
+        _ => name,
+    };
+    let name = name.trim().trim_matches('.');
+    let mut end = name.len().min(MAX_NAME_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let name = name[..end].trim_end_matches([' ', '.']);
+    // Windows reserves these names whatever the extension.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    if reserved {
+        format!("_{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_name_strips_bad_chars_and_typed_extension() {
+        assert_eq!(clean_name(" a/b:c.MP4 "), "a_b_c");
+        assert_eq!(clean_name("song.m4a"), "song");
+        assert_eq!(clean_name("song.mp3"), "song");
+        assert_eq!(clean_name("..hidden.."), "hidden");
+        assert_eq!(clean_name("50% off"), "50% off");
+        assert_eq!(clean_name("$HOME"), "_HOME");
+        assert_eq!(clean_name("con"), "_con");
+        assert_eq!(clean_name("COM1.live"), "_COM1.live");
+        assert_eq!(clean_name("console"), "console");
+    }
+
+    #[test]
+    fn find_rejects_path_syntax() {
+        let dir = std::env::temp_dir();
+        for name in [
+            "../a.m4a",
+            "a/b.m4a",
+            "..\\a.m4a",
+            "x\\..\\a.m4a",
+            "C:\\a.m4a",
+            ".a.m4a",
+            "video.mp4",
+            "voice.opus",
+        ] {
+            assert!(find(&dir, name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn list_skips_formats_that_cannot_play_and_sorts_by_name() {
+        let dir = std::env::temp_dir().join(format!("ytcut-list-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for n in ["b.m4a", "A.mp3", "c.opus", ".hidden.m4a", "d.txt"] {
+            fs::write(dir.join(n), "x").unwrap();
+        }
+        let names: Vec<String> = list(&dir)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["A.mp3", "b.m4a"]);
+    }
+
+    #[test]
+    fn free_names_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("ytcut-free-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Kopi.m4a"), "x").unwrap();
+        fs::write(dir.join("Kopi 2.m4a"), "x").unwrap();
+        assert_eq!(free_name(&dir, "Kopi", "m4a", None), dir.join("Kopi 3.m4a"));
+        assert_eq!(free_name(&dir, "Tea", "m4a", None), dir.join("Tea.m4a"));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(song_name("Kopi", "Static"), "Static - Kopi");
+        assert_eq!(song_name("Static - Kopi", "Static"), "Static - Kopi");
+        assert_eq!(song_name("A/B", ""), "A_B");
+    }
+
+    #[test]
+    fn clean_name_fits_length_limit_on_char_boundary() {
+        let name = clean_name(&"歌".repeat(100));
+        assert!(name.len() <= MAX_NAME_BYTES);
+        assert_eq!(name, "歌".repeat(MAX_NAME_BYTES / 3));
+    }
+}

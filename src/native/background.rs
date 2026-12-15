@@ -8,9 +8,7 @@ use std::process;
 use anyhow::{Context, Result};
 
 pub fn data_dir() -> Result<PathBuf> {
-    let data = dirs::data_local_dir()
-        .context("no data folder on this system")?
-        .join("ytcut");
+    let data = crate::native::store::data_dir();
     fs::create_dir_all(&data).with_context(|| format!("could not create {}", data.display()))?;
     Ok(data)
 }
@@ -125,38 +123,32 @@ pub fn spawn_detached(exe: &Path, args: &[String]) -> io::Result<()> {
 }
 
 /// Spawn the background playback daemon for the given tracks.
-pub fn spawn(
-    lib_dir: &Path,
-    files: &[PathBuf],
-    shuffle: bool,
-    repeat: bool,
-    start_secs: Option<u64>,
-) -> Result<()> {
-    // Stop any previously running background player first
-    let _ = stop();
+/// Keep playing without the interface, from the saved state.
+pub fn spawn_resume(settings: &crate::app::Settings) -> Result<()> {
+    let exe = std::env::current_exe().context("could not find this executable")?;
+    let args = vec![
+        "--out".to_string(),
+        settings.library_dir.display().to_string(),
+        "play".to_string(),
+        "--resume".to_string(),
+    ];
+    spawn_detached(&exe, &args).context("could not start the background player")
+}
 
+/// Play `files` (or the whole folder) without the interface.
+pub fn spawn_play(dir: &Path, files: &[PathBuf], shuffle: bool) -> Result<()> {
+    let _ = stop();
     let exe = std::env::current_exe().context("could not find this executable")?;
     let mut args = vec![
         "--out".to_string(),
-        lib_dir.display().to_string(),
+        dir.display().to_string(),
         "play".to_string(),
     ];
-    for f in files {
-        args.push(f.display().to_string());
-    }
+    args.extend(files.iter().map(|f| f.display().to_string()));
     if shuffle {
         args.push("--shuffle".into());
     }
-    if repeat {
-        args.push("--repeat".into());
-    }
-    if let Some(s) = start_secs {
-        args.push("--start".into());
-        args.push(s.to_string());
-    }
-
-    spawn_detached(&exe, &args).with_context(|| "failed to spawn detached background player")?;
-    Ok(())
+    spawn_detached(&exe, &args).context("could not start the background player")
 }
 
 #[cfg(test)]
