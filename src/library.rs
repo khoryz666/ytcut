@@ -8,10 +8,8 @@ use std::time::UNIX_EPOCH;
 /// Leaves room for an extension and yt-dlp's temporary suffixes within 255 bytes.
 pub const MAX_NAME_BYTES: usize = 200;
 
-/// Audio files ytcut plays.
-pub const AUDIO_EXTENSIONS: [&str; 9] = [
-    "m4a", "mp3", "m4b", "aac", "ogg", "oga", "opus", "flac", "wav",
-];
+/// Audio files ytcut plays. Opus is missing because the decoder cannot read it yet.
+pub const AUDIO_EXTENSIONS: [&str; 8] = ["m4a", "mp3", "m4b", "aac", "ogg", "oga", "flac", "wav"];
 
 /// Video extensions stripped from clean_name.
 pub const VIDEO_EXTENSIONS: [&str; 9] = [
@@ -190,9 +188,21 @@ mod tests {
             "C:\\a.m4a",
             ".a.m4a",
             "video.mp4",
+            "voice.opus",
         ] {
             assert!(find(&dir, name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn list_skips_formats_that_cannot_play() {
+        let dir = std::env::temp_dir().join(format!("ytcut-list-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.m4a"), "x").unwrap();
+        fs::write(dir.join("b.opus"), "x").unwrap();
+        let names: Vec<String> = list(&dir).unwrap().into_iter().map(|s| s.name).collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["a.m4a"]);
     }
 
     #[test]
