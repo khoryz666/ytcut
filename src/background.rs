@@ -19,44 +19,57 @@ pub fn pid_file(data: &Path) -> PathBuf {
     data.join("ytcut.pid")
 }
 
-#[allow(dead_code)]
-pub fn is_running() -> bool {
-    let Ok(data) = data_dir() else {
-        return false;
-    };
-    let pfile = pid_file(&data);
-    if !pfile.exists() {
-        return false;
-    }
+fn lock_file(data: &Path) -> PathBuf {
+    data.join("ytcut-background.lock")
+}
 
-    #[cfg(unix)]
-    {
-        let Ok(pid_str) = fs::read_to_string(&pfile) else {
-            return false;
-        };
-        let Ok(pid) = pid_str.trim().parse::<i32>() else {
-            return false;
-        };
-        unsafe { libc::kill(pid, 0) == 0 }
-    }
+/// Held by the background player for as long as it runs. The process ID in
+/// ytcut.pid is only trusted while someone holds this lock.
+pub struct Alive {
+    _lock: fs::File,
+    pid_file: PathBuf,
+}
 
-    #[cfg(not(unix))]
-    true
+impl Drop for Alive {
+    fn drop(&mut self) {
+        // A stale pid file is harmless: stop() ignores it once the lock is free.
+        let _ = fs::remove_file(&self.pid_file);
+    }
+}
+
+/// Mark this process as the background player.
+pub fn mark_alive(data: &Path) -> Result<Alive> {
+    let lock = fs::File::create(lock_file(data)).context("could not create the lock file")?;
+    lock.try_lock()
+        .map_err(|_| anyhow::anyhow!("another background player is running"))?;
+    let pid_file = pid_file(data);
+    fs::write(&pid_file, process::id().to_string()).context("could not write the pid file")?;
+    Ok(Alive {
+        _lock: lock,
+        pid_file,
+    })
+}
+
+/// The process ID of a living background player, if there is one.
+fn running_pid(data: &Path) -> Option<i32> {
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(lock_file(data))
+        .ok()?;
+    if lock.try_lock().is_ok() {
+        // Nobody holds the lock, so whatever the pid file says is out of date.
+        return None;
+    }
+    fs::read_to_string(pid_file(data)).ok()?.trim().parse().ok()
 }
 
 /// Signal the background player to stop. Returns true if a running process was terminated.
 pub fn stop() -> Result<bool> {
-    let data = data_dir()?;
-    let pfile = pid_file(&data);
-    if !pfile.exists() {
-        return Ok(false);
-    }
-    let pid_str = fs::read_to_string(&pfile).with_context(|| "could not read pid file")?;
-    let _ = fs::remove_file(&pfile);
-    let Ok(pid) = pid_str.trim().parse::<i32>() else {
-        return Ok(false);
-    };
-    Ok(kill_background(pid))
+    stop_in(&data_dir()?)
+}
+
+fn stop_in(data: &Path) -> Result<bool> {
+    Ok(running_pid(data).is_some_and(kill_background))
 }
 
 #[cfg(unix)]
@@ -144,4 +157,35 @@ pub fn spawn(
 
     spawn_detached(&exe, &args).with_context(|| "failed to spawn detached background player")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_data(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ytcut-bg-{name}-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_pid_file_without_its_lock_is_ignored() {
+        let data = temp_data("stale");
+        // After a crash or reboot, this number may belong to an unrelated program.
+        fs::write(pid_file(&data), "1").unwrap();
+        assert_eq!(running_pid(&data), None);
+        assert!(!stop_in(&data).unwrap());
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_held_lock_makes_the_pid_trusted() {
+        let data = temp_data("live");
+        let alive = mark_alive(&data).unwrap();
+        assert_eq!(running_pid(&data), Some(process::id() as i32));
+        drop(alive);
+        assert_eq!(running_pid(&data), None);
+        fs::remove_dir_all(&data).unwrap();
+    }
 }
