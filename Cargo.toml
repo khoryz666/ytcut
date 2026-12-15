@@ -1,6 +1,6 @@
 [package]
 name = "ytcut"
-version = "0.4.4"
+version = "0.5.0"
 edition = "2021"
 description = "Terminal music player that downloads songs from YouTube and keeps the part you want"
 license = "MIT"
