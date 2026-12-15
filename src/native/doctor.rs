@@ -79,7 +79,7 @@ pub fn report(settings: &Settings, f: &Facts) -> (String, usize) {
         .map(|p| store::label(&p))
         .unwrap_or_default();
     let _ = writeln!(out, "ytcut {} at {exe}", env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(out, "  updates: {}", update::how_to_update(install));
+    let _ = writeln!(out, "  to update: {}", update::how_to_update(install));
     if !store::check_updates() {
         let _ = writeln!(out, "  the daily check for a new version is off");
     }

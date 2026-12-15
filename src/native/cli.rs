@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::app::{self, App, DownloadRequest, Init, Msg, SavedState, Settings};
 use crate::keys::{Key, KeyPress};
@@ -113,6 +113,14 @@ pub enum Commands {
     },
     /// Check the helper programs, the sound and the folders
     Doctor,
+    /// Print shell completions for bash, zsh, fish, elvish or powershell
+    Completions {
+        /// bash, zsh, fish, elvish or powershell
+        shell: clap_complete::Shell,
+    },
+    /// Print the manual page (roff)
+    #[command(hide = true)]
+    Man,
     /// ytcut is updated by the way it was installed; this says how
     #[command(hide = true)]
     Update {
@@ -132,8 +140,23 @@ pub fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
+    // These two only print, so they work without a home folder (as when a
+    // package is built).
+    match cli.command {
+        Some(Commands::Completions { shell }) => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "ytcut", &mut std::io::stdout());
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some(Commands::Man) => {
+            clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
+    }
     let settings = store::load_settings(cli.out.clone());
     match cli.command {
+        Some(Commands::Completions { .. } | Commands::Man) => {}
         None => {
             std::fs::create_dir_all(&settings.library_dir).ok();
             let data = background::data_dir()?;

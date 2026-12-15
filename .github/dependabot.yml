@@ -1,15 +1,22 @@
 version: 2
+
+# Once a month, one pull request with every update. Nothing is merged
+# automatically: CI checks the pull request, and a person merges it.
+multi-ecosystem-groups:
+  monthly:
+    schedule:
+      interval: monthly
+
 updates:
-  # Only bump within Cargo.toml's existing version ranges (non-breaking patches),
-  # which CI verifies and the auto-merge workflow ships. Major/minor upgrades
-  # change APIs and need manual code changes, so they are left out of this.
+  # Only versions within Cargo.toml's ranges, which need no code changes.
+  # Larger upgrades are done by hand.
   - package-ecosystem: cargo
     directory: /
-    schedule:
-      interval: monthly
     versioning-strategy: lockfile-only
-    open-pull-requests-limit: 10
+    patterns: ["*"]
+    multi-ecosystem-group: monthly
+  # The workflows pin actions to commit hashes; this keeps the hashes current.
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: monthly
+    patterns: ["*"]
+    multi-ecosystem-group: monthly

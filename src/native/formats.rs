@@ -1,12 +1,10 @@
 //! Every format the library lists must decode and seek.
 
-#![cfg(feature = "native")]
-
 use std::path::Path;
 use std::time::Duration;
 
+use crate::native::{audio, library::AUDIO_EXTENSIONS};
 use rodio::Source;
-use ytcut::native::{audio, library::AUDIO_EXTENSIONS};
 
 fn check(ext: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/tone.{ext}"));

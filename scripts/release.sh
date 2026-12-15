@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prepare a release: bump the version, run every check, commit and tag.
-# It never pushes; it prints the push command for you to run.
+# Prepare a release: set the version (unless it is already set), date its
+# changelog entry, run every check, commit and tag. It never pushes; it
+# prints the push command for you to run. See RELEASING.md.
 #
 #   scripts/release.sh 0.5.0
 set -euo pipefail
@@ -25,23 +26,28 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already e
 
 current="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
 newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n1)"
-[[ "$version" != "$current" && "$newest" == "$version" ]] ||
-    die "$version is not greater than the current version $current"
+# The version may already be set (prepared on a branch); otherwise it must grow.
+[[ "$newest" == "$version" ]] ||
+    die "$version is lower than the current version $current"
 
-if [[ -f CHANGELOG.md ]]; then
-    grep -q "^## \[$version\]" CHANGELOG.md || die "CHANGELOG.md has no entry for $version"
+grep -q "^## \[$version\]" CHANGELOG.md ||
+    die "CHANGELOG.md has no entry for $version; write one first (see RELEASING.md)"
+
+if [[ "$version" != "$current" ]]; then
+    sed -i.bak "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml && rm -f Cargo.toml.bak
 fi
-
-sed -i.bak "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml && rm -f Cargo.toml.bak
 cargo check --quiet
+today="$(date -u +%Y-%m-%d)"
+sed -i.bak "s/^## \[$version\] - unreleased$/## [$version] - $today/" CHANGELOG.md && rm -f CHANGELOG.md.bak
+scripts/check-release.sh "$tag"
 
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo publish --dry-run --locked --allow-dirty
 
-git add Cargo.toml Cargo.lock
-git commit --quiet -m "chore: release $version"
+git add Cargo.toml Cargo.lock CHANGELOG.md
+git commit --quiet -m "Release $version"
 git tag -a "$tag" -m "ytcut $version"
 
 echo

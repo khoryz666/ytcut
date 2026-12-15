@@ -1,8 +1,7 @@
 name: Flake update
 
-# Monthly: bump nixpkgs in flake.lock, rebuild to make sure nothing broke, and
-# push only if the build succeeds. Keeps the Nix dev shell (`nix develop`) and
-# `nix run` installs on a fresh toolchain and ALSA headers.
+# Monthly: update nixpkgs in flake.lock, build, and open a pull request.
+# Nothing is merged automatically.
 
 on:
   schedule:
@@ -11,22 +10,29 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v31
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix flake update
-      - run: nix build -L
-      - name: Push
+      - run: nix flake check -L
+      - name: Open a pull request
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git add flake.lock
-          git diff --cached --quiet && { echo "already up to date"; exit 0; }
+          git diff --quiet flake.lock && { echo "already up to date"; exit 0; }
+          branch=update-flake-lock
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'build(deps): update flake.lock'
-          git push
+          git switch -C "$branch"
+          git commit -am 'Update flake.lock'
+          git push --force origin "$branch"
+          # Needs "Allow GitHub Actions to create pull requests" in the
+          # repository's Actions settings; without it the branch is still pushed.
+          gh pr view "$branch" >/dev/null 2>&1 ||
+            gh pr create --head "$branch" --title 'Update flake.lock' --body 'Monthly nixpkgs update. `nix flake check` passed.' ||
+            echo "::warning::Could not open the pull request; open one from the $branch branch."

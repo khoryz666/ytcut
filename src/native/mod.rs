@@ -121,3 +121,6 @@ impl Outside {
         self.audio.volume(amplitude(level));
     }
 }
+
+#[cfg(test)]
+mod formats;

@@ -34,7 +34,7 @@ pub fn cache_dir() -> PathBuf {
         .join("ytcut")
 }
 
-/// Downloaded helper programs and the background player's lock.
+/// Downloaded helper programs.
 pub fn data_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))

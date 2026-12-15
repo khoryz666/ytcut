@@ -4,28 +4,68 @@
 
 Download songs from YouTube as audio, keep the part you like, and play them from your terminal.
 
-`ytcut` is a terminal music player. It runs in your terminal (no browser, no GUI), saves audio to your Music folder, and keeps itself and its tools up to date.
+`ytcut` is a terminal music player. It runs in your terminal (no browser, no GUI), saves audio to your Music folder, and fetches the helper programs it needs when you first add a song.
 
 ## Install
 
+### Download
+
 Download the file for your system from the [latest release](https://github.com/khoryz666/ytcut/releases/latest):
 
-- **Linux (x86-64):** `ytcut-x86_64-unknown-linux-gnu.tar.gz` — unpack it, then run `ytcut`
-- **Windows (x86-64):** `ytcut-x86_64-pc-windows-msvc.exe` — run it directly
+- **Linux (x86-64):** `ytcut-x86_64-unknown-linux-gnu.tar.gz`
+- **Linux (Arm):** `ytcut-aarch64-unknown-linux-gnu.tar.gz`
+- **macOS (Apple silicon):** `ytcut-aarch64-apple-darwin.tar.gz`
+- **Windows (x86-64):** `ytcut-x86_64-pc-windows-msvc.exe`, run it directly
 
-Or with a package manager:
+Unpack the `.tar.gz` and run `ytcut`. `SHA256SUMS` lists each file's checksum, and every file carries a GitHub build attestation: `gh attestation verify FILE --repo khoryz666/ytcut` shows that it was built by this repository's release workflow.
+
+### With Cargo
+
+Building needs a C compiler and the ALSA headers on Linux. Install them first:
+
+| System | Command |
+|---|---|
+| Debian, Ubuntu | `sudo apt install build-essential pkg-config libasound2-dev` |
+| Fedora | `sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel` |
+| Arch | `sudo pacman -S --needed base-devel alsa-lib` |
+| macOS | `xcode-select --install` |
+| Windows | the Visual Studio C++ build tools, which the Rust installer offers |
+
+Then, with [Rust](https://rustup.rs) 1.89 or newer:
 
 ```sh
-# cargo
-cargo install --git https://github.com/khoryz666/ytcut
+cargo install ytcut --locked
+```
 
-# Nix
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) downloads the release build instead: `cargo binstall ytcut`.
+
+### With Nix
+
+```sh
+nix run github:khoryz666/ytcut            # try it
 nix profile install github:khoryz666/ytcut
 ```
 
-The first run needs internet. It downloads yt-dlp (about 200 MB on Linux) — and ffmpeg and Deno only if you don't already have them — checks them against the checksums their projects publish, and keeps them in `~/.local/share/ytcut` (Linux) or `%LOCALAPPDATA%\ytcut` (Windows). These are glibc binaries, so Alpine (musl) can't run them; on NixOS set `programs.nix-ld.enable = true;`.
+In a NixOS or Home Manager configuration that is a flake, add the input and the package:
 
-Linux needs ALSA (`libasound2`) and PulseAudio/PipeWire installed — both are present on nearly every desktop. On Windows, sound uses the system output (WASAPI) automatically; the interface looks best in Windows Terminal.
+```nix
+# flake.nix
+inputs.ytcut.url = "github:khoryz666/ytcut";
+
+# configuration.nix (NixOS), with inputs passed through specialArgs
+environment.systemPackages = [ inputs.ytcut.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+
+# home.nix (Home Manager), with inputs passed through extraSpecialArgs
+home.packages = [ inputs.ytcut.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+Or add `inputs.ytcut.overlays.default` to `nixpkgs.overlays` and use `pkgs.ytcut`. The Nix package brings yt-dlp, ffmpeg and deno from nixpkgs, so ytcut downloads nothing; copies you installed yourself come first. It also installs shell completions and a man page. Elsewhere, `ytcut completions bash` (or zsh, fish, elvish, powershell) prints the completions.
+
+### First run
+
+Outside Nix, the first song you add needs internet: ytcut downloads yt-dlp (about 40 MB), and ffmpeg (65 MB) and deno (45 MB) only if they are not installed, checks them against the checksums their projects publish, and keeps them in `~/.local/share/ytcut` (Linux), `~/Library/Application Support/ytcut` (macOS) or `%LOCALAPPDATA%\ytcut` (Windows). There is no official ffmpeg download for macOS, so there ytcut asks you to `brew install ffmpeg`. The downloads are glibc programs, so Alpine (musl) cannot run them; install yt-dlp, ffmpeg and deno with your package manager there. `ytcut doctor` shows which copies ytcut uses.
+
+Linux plays through PulseAudio or PipeWire, which nearly every desktop has. On Windows, sound uses the system output (WASAPI); the interface looks best in Windows Terminal.
 
 ## Use it
 
@@ -85,7 +125,7 @@ Only one player runs at a time. Press `b` in the interface and the music carries
 
 `ytcut doctor` lists which yt-dlp, ffmpeg and deno ytcut will use, with their versions and where they are, the sound device, the folders it uses, and whether a background player is running. When something is wrong it says what to do, and exits with status 1.
 
-The library folder is set in `~/.config/ytcut/config.toml` (Linux) / `%APPDATA%\ytcut\config.toml` (Windows), or with `/settings` in the interface, or per-command with `--out DIR`. Sound follows your system output through PulseAudio/PipeWire (Linux) or WASAPI (Windows), so a connected Bluetooth earphone or the default speakers just work; the settings screen also covers the sign-in browser and volume.
+The music folder is set in `~/.config/ytcut/config.toml` (Linux), `~/Library/Application Support/ytcut/config.toml` (macOS) or `%APPDATA%\ytcut\config.toml` (Windows), with `,` in the interface, or per command with `--out DIR`. Sound follows your system output through PulseAudio/PipeWire (Linux), Core Audio (macOS) or WASAPI (Windows), so a connected Bluetooth earphone or the default speakers just work; the settings screen also covers the sign-in browser and volume.
 
 ## Updates
 
@@ -93,20 +133,19 @@ ytcut does not replace itself; update it the way you installed it (`cargo instal
 
 yt-dlp is different, because YouTube breaks old versions. When ytcut uses its own copy (downloaded on first use), it updates that copy at most once a day before a download, and again whenever yt-dlp says it is out of date for a video. A yt-dlp installed on your system is used as it is and never changed; if it is too old for a video, ytcut says so.
 
-Rust dependencies update themselves monthly: [Dependabot](.github/dependabot.yml) opens pull requests for the crates and GitHub Actions, CI verifies them, and passing updates are merged automatically. The pinned Nix toolchain is refreshed the same way by [`flake-update.yml`](.github/workflows/flake-update.yml). ffmpeg and Deno are not part of that: ytcut uses the copies already on your system, and downloads its own only when there are none. yt-dlp keeps itself current because YouTube breaks old versions.
-
 ## If YouTube asks you to sign in
 
 ytcut never reads browser cookies unless you ask it to. When YouTube asks for a sign-in, or a video is age-restricted, ytcut says so. Then choose a browser under YouTube sign-in in settings (`,`): Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera or Safari. ytcut then uses that browser's YouTube sign-in for downloads (`--cookies-from-browser`), and remembers the choice.
 
 ## Uninstall
 
-Delete the `ytcut` binary and, if you want, the tools and settings:
+Run `ytcut stop`, delete the `ytcut` program (`cargo uninstall ytcut`, `nix profile remove ytcut`) and, if you want, its helpers, settings and saved place:
 
-- **Linux:** `~/.local/share/ytcut/` and `~/.config/ytcut/`
+- **Linux:** `~/.local/share/ytcut/`, `~/.config/ytcut/`, `~/.local/state/ytcut/` and `~/.cache/ytcut/`
+- **macOS:** `~/Library/Application Support/ytcut/` and `~/Library/Caches/ytcut/`
 - **Windows:** `%LOCALAPPDATA%\ytcut\` and `%APPDATA%\ytcut\`
 
-Nothing else is written.
+Nothing else is written, apart from your songs.
 
 ## Develop
 
@@ -136,12 +175,6 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ## Release
 
-Releases are made by a person, from an up-to-date main branch:
+Releases are made by a person: write the changelog entry, run `scripts/release.sh X.Y.Z`, and push the tag it makes. The [release workflow](.github/workflows/release.yml) checks, builds, creates the GitHub release and publishes to crates.io. [RELEASING.md](RELEASING.md) has the exact steps and the one-time setup.
 
-```sh
-scripts/release.sh 0.5.0
-```
-
-The script refuses to run with uncommitted changes, off main, behind origin, or with a version that is not newer than the current one. It sets the version in `Cargo.toml` (the flake reads it from there), runs every check and `cargo publish --dry-run`, then commits and tags. It does not push: it prints the `git push` command, and pushing the tag starts [`release.yml`](.github/workflows/release.yml), which builds the binaries and attaches them to the release.
-
-Dependabot opens monthly pull requests for the Rust crates and GitHub Actions, and [CI](.github/workflows/ci.yml) checks them with the lock file. Nothing is released without someone running the script.
+Once a month Dependabot opens one pull request with the crate and GitHub Actions updates, and a workflow opens one for `flake.lock`. [CI](.github/workflows/ci.yml) checks them; nothing is merged or released without a person.

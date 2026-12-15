@@ -41,3 +41,6 @@ src/web/.vite/
 # rust
 target/
 
+
+# The small test recordings are part of the tests.
+!tests/fixtures/*

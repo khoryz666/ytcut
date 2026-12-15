@@ -6,6 +6,10 @@ Environment used: Linux x86-64 container, Rust 1.97 stable, ffmpeg 6, tmux, Nix 
 
 Helpers outside the repository: `/home/user/check/` holds `mksongs.sh` (test songs: tags, no tags, wide characters, a title over 100 characters, a corrupt file), `run.sh` (starts ytcut in tmux with temporary HOME, config, data and state, a null sound device and a fake `yt-dlp`), `keys.sh` and `cap.sh`.
 
+## Standing requests from hongye
+
+- Task 10: diagrams and ARCHITECTURE.md stay plain, with no colour unless it is necessary (asked 2026-12-15).
+
 ## Task 1: Repair the release and the worst bugs — done
 
 A. Release pipeline
@@ -203,3 +207,45 @@ Checked live in tmux: `b` → "Still playing. Run ytcut to come back, or ytcut s
 Could not test here: the Windows named pipe and its owner-only access (compiled for Windows here, but not run), macOS and Arm Linux builds (CI covers them now), and a real `yt-dlp -U` against GitHub (only with the fake yt-dlp; the update path for a real copy is the same command).
 
 **You check:** start a song, press `b`, run `ytcut` again. The same song should still be playing, once.
+
+## Task 8 — done
+
+Crate:
+
+- Cargo.toml has description, license, repository, homepage, readme, five keywords, two categories (`command-line-utilities`, `multimedia::audio`) and `rust-version = "1.89"`. 1.89 is the real minimum: `File::try_lock` and lofty 0.26 both need it, and `cargo +1.88 check` refuses with "lofty@0.26.0 requires rustc 1.89". `cargo +1.89 test --locked` passes (132 tests); CI has an `msrv` job that reads the version from Cargo.toml.
+- `include` ships src (without the insta snapshots), Cargo.toml, Cargo.lock, README.md, LICENSE and CHANGELOG.md: 39 files, a 139 kB crate. The format test moved from `tests/formats.rs` into `src/native/formats.rs`, so `cargo publish --dry-run --locked` has no warning but its own "aborting upload due to dry run".
+- The crate name `ytcut` is free on crates.io (checked today).
+- Dependencies: rodio without recording and dither (drops rtrb, rand, rand_distr, chacha20, a second cpufeatures and getrandom), lofty without id3v2 compression, tar without xattr, and `open` removed (unused since Task 7; Rust 1.100 warns about it). Added `clap_complete` and `clap_mangen` for `ytcut completions` and the man page. `cargo tree -d` still shows bitflags 1, num-traits, syn 2, thiserror 1 and webpki-roots 0.26 twice; they come from cpal's pulseaudio, crossterm's derive_more and ureq, and none can be turned off from here.
+
+| | Before | After |
+|---|---|---|
+| Crates (normal and build, Linux) | 227 | 221 (9 removed, 3 added) |
+| Release binary, stripped | 9.30 MB | 9.50 MB (completions and man page) |
+| Clean release build, 4 cores | 80 s | 78 s |
+
+- cargo-binstall metadata points at the release files (`.tar.gz` everywhere, the plain `.exe` on Windows).
+- README install: download, Cargo with build requirements per system (Debian/Ubuntu, Fedora, Arch, macOS, Windows), binstall, Nix with NixOS and Home Manager examples, first run. Decision: `build-essential` is listed too, because ring compiles C and a clean system has no compiler.
+- Clean-container test, from nothing to the running program, with the `cargo package` output: Ubuntu 24.04 image, `apt install build-essential pkg-config libasound2-dev` (plus curl to fetch rustup), rustup 1.100.1, `cargo install --locked --path ytcut-0.4.4/` → no warnings, `ytcut --version`, `ytcut doctor`, and the interface drawn at 100×30 ("No songs in ~/Music yet … No sound device was found. You can still add songs.") and quit with `q`, exit 0. The Debian image could not be used here: deb.debian.org is not reachable from this container, Ubuntu's archive is. The Debian command is the same.
+
+Found while doing this: the test recordings in `tests/fixtures` (except `tone.m4b`) were never committed, because `.gitignore` ignores audio files. CI would have failed on a clean checkout. `.gitignore` now keeps `tests/fixtures/*`, and they are committed.
+
+Flake:
+
+- `nix/package.nix` (also the base for Task 12): filtered source (Cargo files, src, tests, design `.ans` files), version from Cargo.toml, tests run in the build, completions for bash, zsh and fish and a man page from the program itself, and a wrapper with `--suffix PATH` for yt-dlp, ffmpeg-headless and deno. Checked: nixpkgs' yt-dlp already wraps ffmpeg-headless and has deno built in, and the wrapper uses the very same store paths (`ffmpeg-headless-9.0.2-bin`, `deno-2.9.8`), so nothing is added twice. ytcut needs them on its own PATH because it cuts with ffmpeg itself and would otherwise download its own copies. Closure: 751 MB, nearly all yt-dlp's Python, ffmpeg and deno.
+- `flake.nix`: packages, apps, overlay, devShell, checks (package with tests, `cargo fmt --check`, `nixfmt --check`) and formatter, for x86_64-linux, aarch64-linux and aarch64-darwin. `nix build` and `nix flake check` pass here (x86_64-linux); the other two systems evaluate.
+- CI runs `nix flake check` and `nix build`. `flake-update.yml` now opens a pull request instead of pushing to main.
+
+Releases:
+
+- `release.yml` on `v*`: versions (`scripts/check-release.sh`: tag, Cargo.toml, Cargo.lock and a dated CHANGELOG entry) → all CI checks (ci.yml is now callable) → builds for x86-64 and Arm Linux, Apple silicon macOS and x86-64 Windows → GitHub release with SHA256SUMS, build attestations and the changelog entry as notes → crates.io through trusted publishing in the `release` environment, skipped when that version is already there.
+- Every third-party action is pinned to a commit hash with its version in a comment; the Rust toolchain comes from rustup on the runner, so `dtolnay/rust-toolchain` is gone.
+- Dependabot: one grouped pull request per month for crates and actions; the auto-merge workflow is removed.
+- `scripts/release.sh` accepts a version that is already set (0.5.0 is set on this branch), dates the changelog heading and runs `check-release.sh`.
+- CHANGELOG.md written from the git history; RELEASING.md has the steps and the one-time setup.
+- Also checked: `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings` passes.
+
+Could not test here: the workflows themselves (they run on GitHub), aarch64 and macOS Nix builds, and crates.io publishing (not done, as asked).
+
+One-time steps for you: in RELEASING.md under "One-time setup".
+
+**You check:** do the one-time steps, then on another machine or in a container run `cargo install ytcut`.
