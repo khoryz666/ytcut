@@ -3,13 +3,14 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   outputs = { self, nixpkgs }:
     let
-      forAllSystems = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ]
+      cargoToml = nixpkgs.lib.importTOML ./Cargo.toml;
+      forAllSystems = f: nixpkgs.lib.genAttrs [ "x86_64-linux" ]
         (system: f nixpkgs.legacyPackages.${system});
     in {
       packages = forAllSystems (pkgs: {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "ytcut";
-          version = "0.4.4";
+          version = cargoToml.package.version;
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
             filter = path: type:
