@@ -8,6 +8,7 @@ fn init(w: u16, h: u16) -> Init {
             sign_in: None,
         },
         state: SavedState::default(),
+        handover: None,
         seed: 7,
         no_color: false,
         width: w,
@@ -966,4 +967,98 @@ fn a_cut_of_a_downloaded_video_does_not_count_as_the_whole_video() {
         ..Default::default()
     };
     assert_eq!(app.already_added(&form), None);
+}
+
+fn upcoming_paths(app: &App) -> Vec<PathBuf> {
+    app.upcoming().iter().map(|(_, s)| s.path.clone()).collect()
+}
+
+#[test]
+fn a_handover_carries_on_with_the_same_song_place_and_queue() {
+    let mut app = app_with(10);
+    typ(&mut app, "s");
+    press(&mut app, Key::Enter);
+    typ(&mut app, "nn");
+    press(&mut app, Key::Down);
+    typ(&mut app, "e-");
+    update(&mut app, Msg::Position(42.5));
+    let h = app.handover();
+    assert!(h.playing);
+
+    let mut next = App::new(Init {
+        state: h.state.clone(),
+        handover: Some(h.clone()),
+        ..init(80, 24)
+    });
+    let fx = update(
+        &mut next,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: files(10),
+        },
+    );
+    assert!(fx.iter().any(|e| matches!(e,
+        Effect::Play { path, from } if Some(path) == h.state.song.as_ref() && *from == 42.5)));
+    assert!(next.playing);
+    assert_eq!(playing(&next), playing(&app));
+    assert_eq!(upcoming_paths(&next), upcoming_paths(&app));
+    assert!(next.queue.shuffle);
+    assert_eq!(next.volume, app.volume);
+    // The new player hands over the same again.
+    assert_eq!(next.handover(), h);
+}
+
+#[test]
+fn a_handover_of_a_song_outside_the_folder_plays_nothing() {
+    let mut other = App::new(Init {
+        settings: Settings {
+            library_dir: PathBuf::from("/x"),
+            ..init(80, 24).settings
+        },
+        ..init(80, 24)
+    });
+    update(
+        &mut other,
+        Msg::Library {
+            dir: PathBuf::from("/x"),
+            files: vec![PathBuf::from("/x/Elsewhere.m4a")],
+        },
+    );
+    press(&mut other, Key::Enter);
+    let h = other.handover();
+    let mut app = App::new(Init {
+        handover: Some(h),
+        ..init(80, 24)
+    });
+    let fx = update(
+        &mut app,
+        Msg::Library {
+            dir: PathBuf::from("/m"),
+            files: files(3),
+        },
+    );
+    assert_eq!(played(&fx), None);
+    assert!(!app.playing);
+    assert!(app
+        .notice
+        .as_ref()
+        .unwrap()
+        .text
+        .contains("not in this music folder"));
+}
+
+#[test]
+fn the_shell_can_pause_play_skip_and_stop() {
+    let mut app = app_with(3);
+    press(&mut app, Key::Enter);
+    let fx = update(&mut app, Msg::Remote(Remote::Pause));
+    assert!(fx.contains(&Effect::Pause) && !app.playing);
+    assert!(update(&mut app, Msg::Remote(Remote::Pause)).is_empty());
+    update(&mut app, Msg::Remote(Remote::Play));
+    assert!(app.playing);
+    assert!(update(&mut app, Msg::Remote(Remote::Play)).is_empty());
+    let fx = update(&mut app, Msg::Remote(Remote::Next));
+    assert_eq!(played(&fx), Some(PathBuf::from("/m/Song 01.m4a")));
+    let fx = update(&mut app, Msg::Remote(Remote::Stop));
+    assert!(matches!(&fx[..], [Effect::Quit(_)]));
 }

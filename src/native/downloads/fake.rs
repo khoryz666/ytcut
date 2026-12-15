@@ -37,6 +37,7 @@ impl Setup {
             yt_dlp: wrapper,
             ffmpeg: root.join("no-ffmpeg"),
             deno: root.join("no-deno"),
+            own_yt_dlp: false,
         };
         Setup { root, tools }
     }
@@ -125,7 +126,7 @@ fn each_known_error_becomes_a_sentence() {
         ("notabot0000", "YouTube asks for a sign-in."),
         ("offline0000", "No connection to YouTube."),
         ("diskful0000", "The disk is full."),
-        ("oldver00000", "yt-dlp is out of date for this video."),
+        ("oldver00000", "The yt-dlp on your system ("),
     ];
     for (id, want) in cases {
         let (r, _) = s.run(id, "x", &Cancel::default());
@@ -133,6 +134,39 @@ fn each_known_error_becomes_a_sentence() {
         assert!(err.starts_with(want), "{id}: {err}");
     }
     assert!(s.left().is_empty(), "{:?}", s.left());
+}
+
+#[test]
+fn ytcuts_own_yt_dlp_updates_daily_and_after_an_outdated_failure() {
+    let mut s = Setup::new("stale");
+    let updates = || {
+        fs::read_to_string(s.root.join("updates"))
+            .map(|t| t.lines().count())
+            .unwrap_or(0)
+    };
+    // A copy on PATH is never updated: the person is told instead.
+    let (r, _) = s.run("stale000000", "x", &Cancel::default());
+    assert!(r
+        .unwrap_err()
+        .contains("is out of date for this video. Update it"));
+    assert_eq!(updates(), 0);
+    // ytcut's own copy: once before the first download of the day...
+    s.tools.own_yt_dlp = true;
+    assert!(s.run("okay0000000", "a", &Cancel::default()).0.is_ok());
+    assert_eq!(updates(), 1);
+    assert!(s.run("okay0000000", "b", &Cancel::default()).0.is_ok());
+    assert_eq!(updates(), 1, "not again the same day");
+    // ...and again after an outdated failure, then the download is tried once more.
+    fs::remove_file(s.root.join("updates")).unwrap();
+    let (r, _) = s.run("stale000000", "", &Cancel::default());
+    assert_eq!(r.unwrap().file_name().unwrap(), "Fresh Again.m4a");
+    assert_eq!(updates(), 1);
+    // Still too old after updating: said once, with no loop.
+    let (r, _) = s.run("oldver00000", "x", &Cancel::default());
+    assert!(r
+        .unwrap_err()
+        .starts_with("yt-dlp could not handle this video"));
+    assert_eq!(updates(), 2);
 }
 
 #[test]

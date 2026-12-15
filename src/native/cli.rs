@@ -12,9 +12,12 @@ use clap::{Parser, Subcommand};
 
 use crate::app::{self, App, DownloadRequest, Init, Msg, SavedState, Settings};
 use crate::keys::{Key, KeyPress};
-use crate::native::{background, downloads, library, store, term, tools, update, Exit, Outside};
+use crate::native::{
+    background, control, doctor, downloads, library, store, term, tools, update, Exit, Outside,
+};
 use crate::queue::Repeat;
 use crate::text;
+use serde_json::{json, Value};
 
 #[derive(Parser)]
 #[command(
@@ -80,9 +83,19 @@ pub enum Commands {
         /// Keep playing after the terminal closes; stop with `ytcut stop`
         #[arg(long)]
         background: bool,
-        /// Continue where ytcut stopped last time
-        #[arg(long, hide = true)]
-        resume: bool,
+        /// Carry on from the interface, with what it left in this file
+        #[arg(long, hide = true, value_name = "FILE")]
+        handover: Option<PathBuf>,
+    },
+    /// Pause the background player
+    Pause,
+    /// Play the next song in the background player
+    Next,
+    /// Show what the background player plays
+    Status {
+        /// Print JSON, for status bars
+        #[arg(long)]
+        json: bool,
     },
     /// Stop the background player
     Stop,
@@ -98,9 +111,12 @@ pub enum Commands {
         /// File name of the song
         name: String,
     },
-    /// Update yt-dlp and ytcut
+    /// Check the helper programs, the sound and the folders
+    Doctor,
+    /// ytcut is updated by the way it was installed; this says how
+    #[command(hide = true)]
     Update {
-        /// Version to install
+        #[arg(hide = true)]
         version: Option<String>,
     },
 }
@@ -138,8 +154,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
             shuffle,
             start,
             background,
-            resume,
+            handover,
         }) => {
+            let addr = control::Address::for_user();
+            if handover.is_none() {
+                if files.is_empty() && !shuffle && start.is_none() && !background {
+                    // `ytcut play` alone carries on with a paused background player.
+                    if let Some(v) = control::call(&addr, "play")? {
+                        if v["ok"] == true {
+                            let s = control::call(&addr, "status")?.unwrap_or_default();
+                            println!("{}", control::status_line(&s));
+                            return Ok(ExitCode::SUCCESS);
+                        }
+                    }
+                }
+                // There is one player: new songs replace what plays in the background.
+                control::stop(&addr)?;
+            }
             let from = match start.as_deref().map(text::parse_time) {
                 Some(Err(e)) => bail!("{e}"),
                 Some(Ok(t)) => t.unwrap_or(0.0),
@@ -154,15 +185,33 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("Playing in the background. Stop it with: ytcut stop");
                 return Ok(ExitCode::SUCCESS);
             }
-            return play(&settings, paths, shuffle, resume, from);
+            return play(&settings, paths, shuffle, handover, from);
         }
         Some(Commands::Stop) => {
-            if background::stop()? {
+            if control::stop(&control::Address::for_user())? {
                 println!("Stopped.");
             } else {
                 println!("Nothing was playing in the background.");
             }
         }
+        Some(Commands::Pause) => return remote_command("pause"),
+        Some(Commands::Next) => return remote_command("next"),
+        Some(Commands::Status { json }) => {
+            let v = control::call(&control::Address::for_user(), "status")?;
+            if json {
+                let mut v = v.unwrap_or_else(|| json!({"running": false, "playing": false}));
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("ok");
+                }
+                println!("{v}");
+            } else {
+                match v {
+                    Some(v) => println!("{}", control::status_line(&v)),
+                    None => println!("Nothing is playing in the background."),
+                }
+            }
+        }
+        Some(Commands::Doctor) => return Ok(doctor::run(&settings)),
         Some(Commands::List) => {
             let songs = library::list(&settings.library_dir)
                 .with_context(|| format!("could not read {}", settings.library_label))?;
@@ -197,18 +246,30 @@ fn run(cli: Cli) -> Result<ExitCode> {
             library::delete(&path).map_err(|e| anyhow!(e))?;
             println!("Deleted {name}.");
         }
-        Some(Commands::Update { version }) => {
-            println!("Updating ytcut...");
-            if let Ok(tools) = helpers() {
-                print!("updating yt-dlp... ");
-                let _ = stdout().flush();
-                tools::update_yt_dlp(&tools);
-                println!("done.");
-            }
-            update::manual_update(version.as_deref())?;
+        Some(Commands::Update { .. }) => {
+            println!(
+                "ytcut no longer updates itself. Update it {}.",
+                match update::this_install() {
+                    update::Install::Cargo => "with: cargo install ytcut".to_string(),
+                    other => update::how_to_update(other),
+                }
+            );
+            println!("Its own copy of yt-dlp is kept up to date before downloads.");
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `ytcut pause` and `ytcut next`, for keys in a window manager.
+fn remote_command(cmd: &str) -> Result<ExitCode> {
+    match control::call(&control::Address::for_user(), cmd)? {
+        Some(v) if v["ok"] == true => Ok(ExitCode::SUCCESS),
+        Some(v) => bail!("{}", v["error"].as_str().unwrap_or("the player said no")),
+        None => {
+            eprintln!("Nothing is playing in the background.");
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// A song named on the command line: a path, or a file in the music folder.
@@ -415,26 +476,42 @@ fn on_terminate() {
 #[cfg(not(unix))]
 fn on_terminate() {}
 
-/// `ytcut play`: the same engine and queue as the interface, without a screen.
+/// What the player waits for: its own messages, and calls from other ytcuts.
+enum Event {
+    App(Msg),
+    Call(control::Call),
+}
+
+/// `ytcut play`: the same engine and queue as the interface, without a
+/// screen. It answers on the control socket, so `ytcut status`, `next`,
+/// `pause` and the interface can find it. `handover` carries on from the
+/// interface.
 fn play(
     settings: &Settings,
     files: Vec<PathBuf>,
     shuffle: bool,
-    resume: bool,
+    handover: Option<PathBuf>,
     from: f64,
 ) -> Result<ExitCode> {
     let daemon = std::env::var_os("YTCUT_DAEMON").is_some();
-    let _alive = if daemon {
-        Some(background::mark_alive(&background::data_dir()?)?)
-    } else {
-        None
-    };
     on_terminate();
+    let handover = match handover {
+        Some(file) => {
+            let text = std::fs::read_to_string(&file);
+            let _ = std::fs::remove_file(&file);
+            let h = text
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .and_then(control::from_json)
+                .context("the interface left nothing to carry on with")?;
+            Some(h)
+        }
+        None => None,
+    };
     let saved = store::load_state();
-    let state = if resume {
-        saved
-    } else {
-        SavedState {
+    let state = match &handover {
+        Some(h) => h.state.clone(),
+        None => SavedState {
             shuffle,
             // Songs named on the command line play once; the whole folder repeats.
             repeat: if files.is_empty() {
@@ -445,7 +522,7 @@ fn play(
             volume: saved.volume,
             song: None,
             position: 0.0,
-        }
+        },
     };
     let list = if files.is_empty() {
         library::list(&settings.library_dir)
@@ -460,12 +537,42 @@ fn play(
         );
         return Ok(ExitCode::SUCCESS);
     }
-    let (tx, rx) = mpsc::channel();
+
+    let (events, rx) = mpsc::channel::<Event>();
+    let (tx, msgs) = mpsc::channel::<Msg>();
+    {
+        let events = events.clone();
+        std::thread::spawn(move || {
+            for m in msgs {
+                if events.send(Event::App(m)).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    let addr = control::Address::for_user();
+    let _server = {
+        let events = std::sync::Mutex::new(events.clone());
+        match control::serve(&addr, move |c| {
+            let _ = events.lock().unwrap().send(Event::Call(c));
+        }) {
+            Ok(s) => Some(s),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                bail!("another ytcut is already playing; stop it with: ytcut stop")
+            }
+            // Without the socket, the shell cannot reach a background player.
+            Err(e) if daemon => return Err(e).context("could not open the control socket"),
+            Err(_) => None,
+        }
+    };
+
     let mut outside = Outside::start(tx.clone(), settings);
-    outside.save_state = resume;
+    outside.save_state = handover.is_some();
+    let carry_on = handover.is_some();
     let mut app = App::new(Init {
         settings: settings.clone(),
         state,
+        handover,
         seed: term::seed(),
         no_color: true,
         width: 80,
@@ -485,8 +592,8 @@ fn play(
     let tags: Vec<_> = list.iter().map(|p| library::read_tags(p)).collect();
     fx.extend(app::update(&mut app, Msg::Tags(tags)));
     let first = |c: char| Msg::Key(KeyPress::ch(c));
-    if resume && app.current().is_some() {
-        fx.extend(app::update(&mut app, first(' ')));
+    if carry_on {
+        // The handover already started the song.
     } else if shuffle {
         fx.extend(app::update(&mut app, first('x')));
     } else {
@@ -502,7 +609,7 @@ fn play(
         }
     }
     outside.run(fx);
-    if from > 0.0 && !resume {
+    if from > 0.0 && !carry_on {
         outside.run(vec![app::Effect::Seek(from)]);
     }
 
@@ -525,15 +632,32 @@ fn play(
         });
         print!("space pause, n next, p back, ← → seek, q stop\r\n");
     }
-    let started = Instant::now();
+    let begun = Instant::now();
     let mut last_save = Instant::now();
     let mut shown = String::new();
+    // Whether sound has started, so that a takeover knows when to let go.
+    let mut started = false;
+    let mut released = false;
     let code = loop {
         let msg = match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(m) => m,
-            Err(RecvTimeoutError::Timeout) => Msg::Tick(started.elapsed().as_secs_f64()),
+            Ok(Event::App(m)) => m,
+            Ok(Event::Call(c)) => {
+                let (answer, exit) = remote(&mut app, &mut outside, &c.cmd, started);
+                let _ = c.reply.send(answer);
+                if c.cmd == "release" {
+                    released = true;
+                }
+                if exit {
+                    break ExitCode::SUCCESS;
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => Msg::Tick(begun.elapsed().as_secs_f64()),
             Err(RecvTimeoutError::Disconnected) => break ExitCode::FAILURE,
         };
+        if matches!(msg, Msg::Started { .. }) {
+            started = true;
+        }
         // In this mode q and Ctrl+C stop at once, whatever the interface would ask.
         if let Msg::Key(k) = &msg {
             if k.key == Key::Char('q') || k.key == Key::Esc || (k.ctrl && k.key == Key::Char('c')) {
@@ -547,7 +671,7 @@ fn play(
         if TERMINATE.load(Ordering::SeqCst) {
             break ExitCode::SUCCESS;
         }
-        if resume && app.playing && last_save.elapsed() > Duration::from_secs(5) {
+        if outside.save_state && app.playing && last_save.elapsed() > Duration::from_secs(5) {
             last_save = Instant::now();
             let _ = store::save_state(&app.saved_state());
         }
@@ -563,7 +687,8 @@ fn play(
             }
         }
     };
-    if resume {
+    // After a release the interface owns the music and saves it itself.
+    if outside.save_state && !released {
         let _ = store::save_state(&app.saved_state());
     }
     if tty {
@@ -571,6 +696,27 @@ fn play(
         println!();
     }
     Ok(code)
+}
+
+/// Answer a call from another ytcut. The flag says whether to stop playing.
+fn remote(app: &mut App, outside: &mut Outside, cmd: &str, started: bool) -> (Value, bool) {
+    let ok = json!({"ok": true});
+    let r = match cmd {
+        "status" => return (control::status(app, started), false),
+        "handover" => {
+            let h = control::to_json(&app.handover());
+            return (json!({"ok": true, "handover": h}), false);
+        }
+        "release" => return (ok, true),
+        "pause" => app::Remote::Pause,
+        "play" => app::Remote::Play,
+        "next" => app::Remote::Next,
+        "stop" => app::Remote::Stop,
+        _ => return (json!({"ok": false, "error": "unknown command"}), false),
+    };
+    let fx = app::update(app, Msg::Remote(r));
+    let exit = outside.run(fx).is_some();
+    (ok, exit)
 }
 
 fn status_line(app: &App) -> String {

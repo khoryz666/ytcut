@@ -166,6 +166,41 @@ fn link_time(t: &str) -> Option<f64> {
     num.is_empty().then_some(total)
 }
 
+/// What `explain` says when yt-dlp looks too old for a video.
+pub const OUTDATED: &str = "yt-dlp is out of date for this video.";
+
+/// The outdated sentence with what to do, now that updating was tried or
+/// is not ytcut's to do.
+fn outdated(tools: &Tools) -> String {
+    if tools.own_yt_dlp {
+        "yt-dlp could not handle this video, even after updating itself. Try again in a day or two."
+            .into()
+    } else {
+        format!(
+            "The yt-dlp on your system ({}) is out of date for this video. Update it, or remove it so that ytcut uses its own copy.",
+            store::label(&tools.yt_dlp)
+        )
+    }
+}
+
+/// Run `once`; when yt-dlp looks out of date, update ytcut's own copy and
+/// try once more.
+fn with_update<T>(tools: &Tools, mut once: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    match once() {
+        Err(e) if e == OUTDATED => {
+            if tools::update_yt_dlp(tools, true) {
+                match once() {
+                    Err(e) if e == OUTDATED => Err(outdated(tools)),
+                    r => r,
+                }
+            } else {
+                Err(outdated(tools))
+            }
+        }
+        r => r,
+    }
+}
+
 /// A yt-dlp error line as a sentence and what to do next. The second value
 /// tells whether trying again may help.
 pub fn explain(line: &str, log: Option<&Path>) -> (String, bool) {
@@ -214,7 +249,7 @@ pub fn explain(line: &str, log: Option<&Path>) -> (String, bool) {
         || has("signature extraction failed")
         || has("nsig extraction failed")
     {
-        "yt-dlp is out of date for this video. Run ytcut update, then try again."
+        OUTDATED
     } else {
         let msg = line.trim_start_matches("ERROR:").trim();
         // "[youtube] abc: reason" or "[generic] reason"
@@ -266,6 +301,10 @@ fn yt_dlp(tools: &Tools, browser: Option<&str>) -> Command {
 
 /// Title, channel, length and video id, from one `--dump-json` call.
 pub fn look_up(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkInfo, String> {
+    with_update(tools, || look_up_once(tools, url, browser))
+}
+
+fn look_up_once(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkInfo, String> {
     parse_link(url)?;
     let out = yt_dlp(tools, browser)
         .args(["--dump-json", "--skip-download", url])
@@ -389,17 +428,18 @@ pub fn download(
 ) -> Result<PathBuf, String> {
     parse_link(&req.url)?;
     let log_path = logs.join(format!("download-{}.log", req.id));
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
-        match download_once(tools, dir, req, browser, cancel, &mut progress, &log_path) {
-            Err((msg, retry)) if retry && attempt < 3 && !cancel.cancelled() => {
-                let _ = msg;
-                continue;
+    // ytcut's own yt-dlp keeps up with YouTube; at most once a day.
+    tools::update_yt_dlp(tools, false);
+    with_update(tools, || {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match download_once(tools, dir, req, browser, cancel, &mut progress, &log_path) {
+                Err((_, retry)) if retry && attempt < 3 && !cancel.cancelled() => continue,
+                r => return r.map_err(|e| e.0),
             }
-            r => return r.map_err(|e| e.0),
         }
-    }
+    })
 }
 
 fn download_once(
@@ -854,7 +894,7 @@ mod tests {
             ("ERROR: [youtube] abc: Sign in to confirm you\u{2019}re not a bot. Use --cookies-from-browser", "YouTube asks for a sign-in"),
             ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "No connection"),
             ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full"),
-            ("ERROR: [youtube] abc: Requested format is not available", "update"),
+            ("ERROR: [youtube] abc: Requested format is not available", "out of date"),
             ("ERROR: [youtube] abc: Unable to download API page: ('Unable to connect to proxy', OSError('Tunnel connection failed: 403 Forbidden')); please report this issue on https://github.com/yt-dlp/yt-dlp/issues", "No connection"),
         ];
         for (line, want) in cases {

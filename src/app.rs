@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::field::TextField;
 use crate::keys::{self, Action, Key, KeyPress};
-use crate::queue::{Back, Id, Queue, Repeat, Source};
+use crate::queue::{Back, Id, Queue, Repeat, Snapshot, Source};
 use crate::text;
 use crate::ui;
 
@@ -102,6 +102,26 @@ impl Default for SavedState {
     }
 }
 
+/// What one player hands to the next, so that the music carries on: from
+/// the interface to the background player and back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handover {
+    /// Shuffle, repeat, volume, the song and the place in it.
+    pub state: SavedState,
+    pub playing: bool,
+    /// The queue, by file.
+    pub queue: Snapshot<PathBuf>,
+}
+
+/// What the shell can ask a running player to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remote {
+    Pause,
+    Play,
+    Next,
+    Stop,
+}
+
 /// Settings the person chooses, stored in config.toml.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -121,6 +141,8 @@ pub const BROWSERS: [&str; 8] = [
 pub struct Init {
     pub settings: Settings,
     pub state: SavedState,
+    /// Carry on from another player once the folder is read.
+    pub handover: Option<Handover>,
     pub seed: u64,
     pub no_color: bool,
     pub width: u16,
@@ -390,6 +412,10 @@ pub enum Msg {
     CutNeedsConversion,
     /// Something outside failed in a way the person can act on.
     Error(String),
+    /// Something worth a quiet mention, such as a new version.
+    Info(String),
+    /// A command from the shell, for a player without a screen.
+    Remote(Remote),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -439,7 +465,7 @@ pub enum Effect {
     SaveSettings(Settings),
     SaveState(SavedState),
     /// Leave the interface and keep playing in the background.
-    Detach(SavedState),
+    Detach(Box<Handover>),
     Quit(SavedState),
 }
 
@@ -490,6 +516,8 @@ pub struct App {
     jobs_selected: HashMap<u32, Option<Id>>,
     /// The song to open paused once the folder has been read.
     restore_song: Option<PathBuf>,
+    /// Another player's queue and song, to carry on with once the folder is read.
+    takeover: Option<Handover>,
     /// The state changed since the last draw.
     pub dirty: bool,
 }
@@ -536,6 +564,7 @@ impl App {
             last_click: None,
             jobs_selected: HashMap::new(),
             restore_song: init.state.song,
+            takeover: init.handover,
             dirty: true,
         }
     }
@@ -578,6 +607,18 @@ impl App {
             volume: self.volume,
             song: self.current().map(|s| s.path.clone()),
             position: self.position,
+        }
+    }
+
+    /// Everything another player needs to carry on.
+    pub fn handover(&self) -> Handover {
+        Handover {
+            state: self.saved_state(),
+            playing: self.playing,
+            queue: self
+                .queue
+                .snapshot()
+                .map(|id| self.song(id).map(|s| s.path.clone()).unwrap_or_default()),
         }
     }
 
@@ -925,7 +966,7 @@ impl App {
             }
             Action::Detach => {
                 if self.playing {
-                    fx.push(Effect::Detach(self.saved_state()));
+                    fx.push(Effect::Detach(Box::new(self.handover())));
                 } else {
                     self.notify("Nothing is playing. Press q to quit.");
                 }
@@ -1337,8 +1378,14 @@ impl App {
         }
     }
 
-    /// Open paused at the song that was playing when the program last closed.
+    /// Open paused at the song that was playing when the program last closed,
+    /// or carry on from another player.
     fn restore(&mut self, fx: &mut Vec<Effect>) {
+        if let Some(h) = self.takeover.take() {
+            self.restore_song = None;
+            self.take_over(h, fx);
+            return;
+        }
         let Some(path) = self.restore_song.take() else {
             return;
         };
@@ -1358,6 +1405,44 @@ impl App {
         self.loaded_in_player = false;
         self.peaks_asked = Some(path.clone());
         fx.push(Effect::LoadPeaks(path));
+    }
+
+    /// Carry on with another player's queue, song and place.
+    fn take_over(&mut self, h: Handover, fx: &mut Vec<Effect>) {
+        let by_path: HashMap<PathBuf, Id> =
+            self.songs.iter().map(|s| (s.path.clone(), s.id)).collect();
+        // Songs outside this folder get ids no song has, and are then dropped.
+        let mut unknown = self.next_id;
+        let queue = h.queue.map(|p| {
+            by_path.get(&p).copied().unwrap_or_else(|| {
+                unknown += 1;
+                unknown
+            })
+        });
+        self.queue.restore(queue);
+        let index = &self.index;
+        let gone = unknown > self.next_id && self.queue.retain(|id| index.contains_key(&id));
+        let Some(id) = self.queue.current().filter(|_| !gone) else {
+            self.position = 0.0;
+            if h.state.song.is_some() {
+                self.notify("The song that was playing is not in this music folder.");
+            }
+            return;
+        };
+        self.select_id(id);
+        let position = h.state.position;
+        if h.playing {
+            self.failures = 0;
+            self.play(Some(id), position, fx);
+        } else {
+            self.position = position;
+            self.playing = false;
+            self.loaded_in_player = false;
+            if let Some(path) = self.song(id).map(|s| s.path.clone()) {
+                self.peaks_asked = Some(path.clone());
+                fx.push(Effect::LoadPeaks(path));
+            }
+        }
     }
 
     fn tags(&mut self, tags: Vec<Tags>) {
@@ -1743,6 +1828,14 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         Msg::CutNeedsFfmpeg => app.cut_stopped(Stage::NeedsFfmpeg, None),
         Msg::CutNeedsConversion => app.cut_stopped(Stage::NeedsConversion, None),
         Msg::Error(text) => app.warn(text),
+        Msg::Info(text) => app.notify(text),
+        Msg::Remote(r) => match r {
+            Remote::Pause if app.playing => app.toggle_pause(&mut fx),
+            Remote::Play if !app.playing => app.toggle_pause(&mut fx),
+            Remote::Next if app.current().is_some() => app.advance(false, &mut fx),
+            Remote::Stop => fx.push(Effect::Quit(app.saved_state())),
+            _ => {}
+        },
     }
     app.scroll();
     app.dirty |= dirty;

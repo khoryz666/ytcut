@@ -72,19 +72,26 @@ Cutting needs ffmpeg; if it is missing, ytcut offers to fetch it (about 80 MB). 
 ```
 ytcut add  <URL> [--name N] [--start 1:30] [--end 2:00]   # download audio
 ytcut play [FILES...] [--shuffle] [--repeat] [--background]   # play files or the library; --background detaches
+ytcut pause | ytcut next | ytcut stop                         # control the background player
+ytcut status [--json]                                         # what the background player is playing
 ytcut list [DIR]                                              # list the library
 ytcut info <URL>                                              # title + duration
 ytcut cut  <NAME> --start 1:30 [--end 2:42] [--name N]        # save part of a song as a new song
 ytcut rm <NAME>                                               # delete
-ytcut stop                                                    # stop the background player
-ytcut update [VERSION]                                        # update yt-dlp + self
+ytcut doctor                                                  # check helpers, sound and folders
 ```
 
-The library folder is set in `~/.config/ytcut/config.toml` (Linux) / `%APPDATA%\ytcut\config.toml` (Windows), or with `/settings` in the interface, or per-command with `--out DIR`. Sound follows your system output through PulseAudio/PipeWire (Linux) or WASAPI (Windows), so a connected Bluetooth earphone or the default speakers just work; the settings screen also covers the sign-in browser, auto-update and volume.
+Only one player runs at a time. Press `b` in the interface and the music carries on in the background; run `ytcut` again and the interface takes over the same song, at the same place, with the same queue. `ytcut play` with nothing else resumes a paused background player. The interface and the commands talk to the background player through a socket that only your user can open (`$XDG_RUNTIME_DIR/ytcut.sock` on Linux, a named pipe on Windows).
+
+`ytcut doctor` lists which yt-dlp, ffmpeg and deno ytcut will use, with their versions and where they are, the sound device, the folders it uses, and whether a background player is running. When something is wrong it says what to do, and exits with status 1.
+
+The library folder is set in `~/.config/ytcut/config.toml` (Linux) / `%APPDATA%\ytcut\config.toml` (Windows), or with `/settings` in the interface, or per-command with `--out DIR`. Sound follows your system output through PulseAudio/PipeWire (Linux) or WASAPI (Windows), so a connected Bluetooth earphone or the default speakers just work; the settings screen also covers the sign-in browser and volume.
 
 ## Updates
 
-Nothing to do. On start, ytcut checks for a new version and installs patch releases silently; for minor/major releases it tells you to run `ytcut update`. yt-dlp updates itself before downloads. Set `YTCUT_DISABLE_AUTOUPDATE=1` (or `autoupdate = "off"` in config.toml) to turn this off.
+ytcut does not replace itself; update it the way you installed it (`cargo install ytcut`, `nix profile upgrade`, or a new download from the releases page). Once a day, when the interface opens, ytcut asks GitHub for the latest release and, if there is a newer one, shows one line saying so and how to update. Nothing else is sent. Set `check_updates = false` in config.toml to turn this off. Installed through Nix, ytcut never checks, since Nix updates it.
+
+yt-dlp is different, because YouTube breaks old versions. When ytcut uses its own copy (downloaded on first use), it updates that copy at most once a day before a download, and again whenever yt-dlp says it is out of date for a video. A yt-dlp installed on your system is used as it is and never changed; if it is too old for a video, ytcut says so.
 
 Rust dependencies update themselves monthly: [Dependabot](.github/dependabot.yml) opens pull requests for the crates and GitHub Actions, CI verifies them, and passing updates are merged automatically. The pinned Nix toolchain is refreshed the same way by [`flake-update.yml`](.github/workflows/flake-update.yml). ffmpeg and Deno are not part of that: ytcut uses the copies already on your system, and downloads its own only when there are none. yt-dlp keeps itself current because YouTube breaks old versions.
 
@@ -123,8 +130,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 | `src/player.rs` | rodio playback: queue, seek, shuffle, repeat, shared key handling |
 | `src/downloads.rs` | yt-dlp: lookup, audio download, progress |
 | `src/library.rs` | list / delete / safe names |
-| `src/tools.rs` | download + verify yt-dlp, ffmpeg, deno; update yt-dlp |
-| `src/update.rs` | self-update (patch auto, minor/major notify) |
+| `src/tools.rs` | download + verify yt-dlp, ffmpeg, deno; update ytcut's own yt-dlp |
+| `src/update.rs` | daily check for a newer release |
 | `src/config.rs` | settings in `config.toml` |
 
 ## Release

@@ -138,3 +138,68 @@ Every cut kept exactly the tones of seconds 3 to 6. CI now installs ffmpeg so th
 Live check in tmux (100x30, null sound sink): opened the view on a 60 s tone file, marked while it played, nudged, zoomed, saved; the new file appeared in the folder with title and artist, the list selected it, and Esc after a second `c` went back to the song that was playing. `ytcut cut` saved m4a and flac parts and refused a part under a second.
 
 You check (not possible here, no speakers): cut the chorus out of a song you know well using only your ears, then play the new song and listen to its start and end.
+
+## Task 7 — plan (more than 500 lines, so written down first)
+
+The background part alone is about 400 lines with tests; with updates, helpers and doctor the task is about 1200. Looked once for something simpler: keeping the pid file and only saving the queue to state.toml would be small, but it cannot answer `status`, `next`, `pause` or a takeover without a gap, so it does not meet items 11 to 15. Building it as planned:
+
+- `native/update.rs` shrinks to a version check: once a day (stamp in the cache folder), in a thread, 3 s timeout, silent on failure, skipped under /nix/store and with `check_updates = false`. A new version becomes one quiet notice naming `cargo install ytcut` or the releases page. `self-replace` and `flate2` go; `autoupdate` in old files is ignored; `ytcut update` stays only as a hidden command that says how to update.
+- `native/tools.rs`: one table of official downloads per platform (x86-64 and aarch64 Linux and Windows, macOS without ffmpeg); a missing one is a runtime sentence with the packages to install (NixOS and Homebrew named). Own copies must also pass `--version` after download. `yt-dlp -U` only for ytcut's own copy: at most daily before a download, and after an "out of date" failure, then that download is tried once more. PATH is passed in so tests can use fake programs.
+- `native/doctor.rs`: `ytcut doctor`.
+- `native/control.rs`: a local socket (Unix socket in the runtime folder, mode 0600; named pipe for the current user on Windows, via the `interprocess` crate), one JSON line per message: status, pause, play, next, stop, handover, release. Its answer is the proof that a player lives; the pid and lock files go.
+- `queue.rs` gets a plain snapshot, `app.rs` a `Handover` (state, playing, queue by path) used in both directions: `b` writes it for a new background player and keeps playing until that player says it plays; opening ytcut asks the player for it, starts at the same place, then tells the player to stop.
+
+## Task 7 — done
+
+What changed, as planned above, plus:
+
+- Decision: no self-update at all. Patch releases installed silently were the riskiest code in the program (a replaced binary under a package manager, or half-written on a full disk). The daily check is one GET of the `releases/latest` redirect on github.com, no API token, nothing about the user sent; it shows one line in the notice bar.
+- `ytcut play` with no files and a paused background player resumes it and prints its status line, so the shell has a play command too.
+- A broken own helper is not silently redownloaded: doctor and the error both say to delete it (or install the system one). On NixOS a downloaded binary cannot start, so there it only names the Nix package.
+- `yt-dlp -U` stamp (`yt-dlp.updated`) sits next to ytcut's own copy, so deleting the tools folder resets it.
+- CI now runs on Intel and Arm Linux, macOS (Apple silicon) and Windows. A Windows check of the tests here (cross-compiled with mingw) found a type that only failed to infer on Windows (`src/ui/tests.rs`, from Task 4); fixed.
+
+Measured (440 Hz test tone, PulseAudio null sink recorded with `parec`, 10 ms windows, counting windows below half level):
+
+| Moment | Silence |
+|---|---|
+| `b` (interface → background player) | 50 ms |
+| `ytcut` again (background player → interface) | 40 ms |
+
+No other gap or repeated audio in either recording; the song kept its place (2.10 s and 6.86 s).
+
+`ytcut doctor`, three ways (music folder with 6 test songs, PulseAudio null output):
+
+```
+Helper programs                       # nothing installed
+  yt-dlp missing  downloaded when first needed
+  ffmpeg missing  downloaded when first needed
+  deno   missing  downloaded when first needed
+...
+Nothing is wrong.                     # exit 0
+
+Helper programs                       # all present
+  yt-dlp 2026.12.12      …/ytcut/tools/yt-dlp (downloaded by ytcut)
+  ffmpeg 6.1.1-3ubuntu5  /usr/bin/ffmpeg (on PATH)
+  deno   2.9.9           …/ytcut/tools/deno (downloaded by ytcut)
+...
+Nothing is wrong.                     # exit 0
+
+Helper programs                       # own yt-dlp and ffmpeg replaced by files that do not run
+  yt-dlp broken   …/ytcut/tools/yt-dlp (does not start)
+  ffmpeg broken   …/ytcut/tools/ffmpeg (does not start)
+  deno   missing  downloaded when first needed
+...
+What is wrong
+  - yt-dlp at …/yt-dlp does not start. Delete it so that ytcut downloads it again, or install yt-dlp with your package manager.
+  - ffmpeg at …/ffmpeg does not start. Delete it so that ytcut downloads it again, or install ffmpeg with your package manager.
+                                      # exit 1
+```
+
+Each report also lists the version and how to update it, the sound device, the settings, state, cache, helper and music folders (with the song count), the sign-in browser by name only, and whether a background player runs.
+
+Checked live in tmux: `b` → "Still playing. Run ytcut to come back, or ytcut stop to stop."; the socket was `srw-------`; `ytcut status`, `status --json`, `next`, `pause`, `play` all answered; opening `ytcut` took over the same song at the same place and the background process was gone afterwards.
+
+Could not test here: the Windows named pipe and its owner-only access (compiled for Windows here, but not run), macOS and Arm Linux builds (CI covers them now), and a real `yt-dlp -U` against GitHub (only with the fake yt-dlp; the update path for a real copy is the same command).
+
+**You check:** start a song, press `b`, run `ytcut` again. The same song should still be playing, once.

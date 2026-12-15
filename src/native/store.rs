@@ -79,6 +79,26 @@ struct ConfigFile {
     library_dir: Option<PathBuf>,
     /// The browser whose YouTube sign-in may be used. Absent: not allowed.
     browser: Option<String>,
+    /// `false` turns off the daily check for a new version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_updates: Option<bool>,
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("config.toml")
+}
+
+/// config.toml as read; unknown or old keys, such as `autoupdate`, are ignored.
+fn read_config(path: &Path) -> ConfigFile {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Whether ytcut may check GitHub for a new version once a day.
+pub fn check_updates() -> bool {
+    read_config(&config_path()).check_updates != Some(false)
 }
 
 fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
@@ -90,11 +110,23 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// Write a file only its owner can read, such as a handover with the queue.
+pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
 pub fn load_settings(folder: Option<PathBuf>) -> Settings {
-    let file: ConfigFile = fs::read_to_string(config_dir().join("config.toml"))
-        .ok()
-        .and_then(|t| toml::from_str(&t).ok())
-        .unwrap_or_default();
+    let file = read_config(&config_path());
     let dir = folder
         .map(|f| std::path::absolute(&f).unwrap_or(f))
         .or(file.library_dir)
@@ -129,9 +161,11 @@ pub fn save_settings(mut s: Settings) -> Result<Settings, String> {
     let file = ConfigFile {
         library_dir: (s.library_dir != default_music_dir()).then(|| s.library_dir.clone()),
         browser: s.sign_in.as_ref().map(|b| b.to_lowercase()),
+        // Not in the settings screen; kept as the person wrote it.
+        check_updates: read_config(&config_path()).check_updates,
     };
     let text = toml::to_string_pretty(&file).unwrap_or_default();
-    write_atomic(&config_dir().join("config.toml"), &text)
+    write_atomic(&config_path(), &text)
         .map_err(|e| format!("Could not save settings: {}.", plain_io(&e)))?;
     Ok(s)
 }
@@ -195,5 +229,29 @@ pub fn plain_io(e: &io::Error) -> String {
             let s = e.to_string();
             s.split(" (os error").next().unwrap_or(&s).to_lowercase()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_config_file_still_loads() {
+        let dir = std::env::temp_dir().join(format!("ytcut-config-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            "library_dir = \"/music\"\nbrowser = \"firefox\"\nautoupdate = \"notify\"\n",
+        )
+        .unwrap();
+        let c = read_config(&path);
+        assert_eq!(c.library_dir, Some(PathBuf::from("/music")));
+        assert_eq!(c.browser.as_deref(), Some("firefox"));
+        assert_eq!(c.check_updates, None);
+        fs::write(&path, "check_updates = false\n").unwrap();
+        assert_eq!(read_config(&path).check_updates, Some(false));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

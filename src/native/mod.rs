@@ -5,7 +5,9 @@
 pub mod audio;
 pub mod background;
 pub mod cli;
+pub mod control;
 pub mod cut;
+pub mod doctor;
 pub mod downloads;
 pub mod library;
 pub mod peaks;
@@ -21,7 +23,7 @@ use crate::app::{amplitude, Effect, Msg, SavedState};
 /// What the loop should do after an effect.
 pub enum Exit {
     Quit(SavedState),
-    Detach(SavedState),
+    Detach(Box<crate::app::Handover>),
 }
 
 /// The workers that carry out effects.

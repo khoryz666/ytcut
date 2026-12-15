@@ -1,7 +1,11 @@
 #!/bin/sh
 # A stand-in for yt-dlp in tests. What it does comes from the video id at
 # the end of the link. FAKE_DIR holds the test's files.
-for a; do last=$a; done
+for a; do
+    # An update only leaves a mark, so tests can count them.
+    [ "$a" = "-U" ] && { echo updated >> "$FAKE_DIR/updates"; exit 0; }
+    last=$a
+done
 dir=.
 prev=
 for a; do
@@ -59,6 +63,12 @@ notabot*) fail "Sign in to confirm you’re not a bot. Use --cookies-from-browse
 offline*) fail "Unable to download webpage: <urlopen error [Errno 101] Network is unreachable>" ;;
 diskful*) fail "unable to write data: [Errno 28] No space left on device" ;;
 oldver*) fail "Requested format is not available. Use --list-formats for a list of available formats" ;;
+stale*)
+    # Out of date until updated once.
+    [ -f "$FAKE_DIR/updates" ] || fail "Requested format is not available. Use --list-formats for a list of available formats"
+    echo "before_dl:TITLE Fresh Again"
+    song
+    ;;
 strange*) fail "Something unexpected happened" ;;
 *) fail "unknown test id" ;;
 esac

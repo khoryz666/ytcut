@@ -394,6 +394,21 @@ pub fn decoder(path: &Path) -> Result<Decoder<BufReader<File>>, String> {
     open_decoder(path)
 }
 
+/// The name of the sound output in use, for `ytcut doctor`.
+pub fn device_name() -> Result<String, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    silence_alsa();
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no sound output was found".to_string())?;
+    let name = device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "unnamed".into());
+    Ok(format!("{name} ({})", host.id().name()))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;

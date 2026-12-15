@@ -126,6 +126,47 @@ pub struct Queue {
     rng: Rng,
 }
 
+/// A queue as plain data, so that another player can carry on with it.
+/// Songs are `T`: ids here, file paths when handed between players.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot<T> {
+    pub base: Vec<T>,
+    pub order: Vec<T>,
+    pub pos: usize,
+    /// A song and where it stood in `order`.
+    pub current: Option<(T, Option<usize>)>,
+    pub added: Vec<T>,
+    pub back: Vec<(T, Option<usize>)>,
+    pub forward: Vec<(T, Option<usize>)>,
+    pub finished: bool,
+    pub pending: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+
+impl<T> Snapshot<T> {
+    /// The same queue with every song changed by `f`.
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> Snapshot<U> {
+        let mut entry = |(t, at): (T, Option<usize>)| (f(t), at);
+        let current = self.current.map(&mut entry);
+        let back = self.back.into_iter().map(&mut entry).collect();
+        let forward = self.forward.into_iter().map(&mut entry).collect();
+        Snapshot {
+            base: self.base.into_iter().map(&mut f).collect(),
+            order: self.order.into_iter().map(&mut f).collect(),
+            added: self.added.into_iter().map(&mut f).collect(),
+            current,
+            back,
+            forward,
+            pos: self.pos,
+            finished: self.finished,
+            pending: self.pending,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+        }
+    }
+}
+
 impl Queue {
     pub fn new(seed: u64) -> Self {
         Queue {
@@ -146,6 +187,44 @@ impl Queue {
 
     pub fn current(&self) -> Option<Id> {
         self.current.map(|e| e.id)
+    }
+
+    pub fn snapshot(&self) -> Snapshot<Id> {
+        let entry = |e: &Entry| (e.id, e.at);
+        Snapshot {
+            base: self.base.clone(),
+            order: self.order.clone(),
+            pos: self.pos,
+            current: self.current.as_ref().map(entry),
+            added: self.added.iter().copied().collect(),
+            back: self.back.iter().map(entry).collect(),
+            forward: self.forward.iter().map(entry).collect(),
+            finished: self.finished,
+            pending: self.pending,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+        }
+    }
+
+    /// Carry on with a queue from `snapshot`. Positions outside the order
+    /// are dropped rather than trusted.
+    pub fn restore(&mut self, s: Snapshot<Id>) {
+        let n = s.order.len();
+        let entry = |(id, at): (Id, Option<usize>)| Entry {
+            id,
+            at: at.filter(|&a| a < n),
+        };
+        self.base = s.base;
+        self.order = s.order;
+        self.pos = s.pos.min(n);
+        self.current = s.current.map(entry);
+        self.added = s.added.into();
+        self.back = s.back.into_iter().map(entry).collect();
+        self.forward = s.forward.into_iter().map(entry).collect();
+        self.finished = s.finished;
+        self.pending = s.pending;
+        self.shuffle = s.shuffle;
+        self.repeat = s.repeat;
     }
 
     pub fn is_finished(&self) -> bool {

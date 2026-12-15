@@ -55,6 +55,7 @@ fn init(w: u16, h: u16) -> Init {
             sign_in: None,
         },
         state: SavedState::default(),
+        handover: None,
         seed: 7,
         no_color: false,
         width: w,
@@ -346,7 +347,10 @@ fn parse_ans(text: &str) -> Vec<Vec<Cell>> {
                     }
                     code.push(c);
                 }
-                let p: Vec<u8> = code.split(';').filter_map(|x| x.parse().ok()).collect();
+                let p: Vec<u8> = code
+                    .split(';')
+                    .filter_map(|x| x.parse::<u8>().ok())
+                    .collect();
                 let mut i = 0;
                 while i < p.len() {
                     match p[i] {
