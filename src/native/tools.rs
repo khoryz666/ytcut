@@ -356,9 +356,15 @@ fn install(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, Option<u64>
     let inside = asset.inside.as_deref();
     let archive = temp.join(file_name);
 
+    // Without a read timeout a stalled connection would wait forever, holding up every download.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_read(Duration::from_secs(30))
+        .build();
+
     // Download archive file
     {
-        let resp = ureq::get(&asset.url)
+        let resp = agent
+            .get(&asset.url)
             .call()
             .with_context(|| format!("could not download {file_name}"))?;
         let total = resp
@@ -390,7 +396,8 @@ fn install(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, Option<u64>
 
     // Download checksum file
     let sums = {
-        let resp = ureq::get(&asset.sums)
+        let resp = agent
+            .get(&asset.sums)
             .call()
             .with_context(|| format!("could not download the checksums for {file_name}"))?;
         resp.into_string()
