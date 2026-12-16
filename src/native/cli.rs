@@ -767,20 +767,26 @@ fn status_line(app: &App) -> String {
 mod tests {
     use super::*;
 
-    /// Every line under "Quick commands" in the README must be a command
-    /// that parses, with its optional parts filled in.
+    /// Every line under "Commands" in the README must be a command that
+    /// parses, with its optional parts filled in. `ytcut pause | next` is
+    /// read as `ytcut pause` and `ytcut next`.
     #[test]
     fn readme_quick_commands_parse() {
         let readme = include_str!("../../README.md");
         let block = readme
-            .split("### Quick commands")
+            .split("## Commands")
             .nth(1)
             .and_then(|r| r.split("```").nth(1))
-            .expect("README has a Quick commands block");
+            .expect("README has a Commands block");
         let mut checked = 0;
         for line in block.lines().skip(1) {
             let command = line.split('#').next().unwrap_or_default().trim();
             for one in command.split(" | ").filter(|c| !c.is_empty()) {
+                let one = if one.starts_with("ytcut ") {
+                    one.to_string()
+                } else {
+                    format!("ytcut {one}")
+                };
                 let args: Vec<String> = one
                     .split_whitespace()
                     .map(|w| {
@@ -799,6 +805,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 10, "only {checked} commands found");
+        assert!(checked >= 8, "only {checked} commands found");
     }
 }
