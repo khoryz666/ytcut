@@ -10,10 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::app::{SavedState, Settings, BROWSERS};
 use crate::queue::Repeat;
 
-fn home() -> Option<PathBuf> {
-    dirs::home_dir()
-}
-
 pub fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -44,7 +40,7 @@ pub fn data_dir() -> PathBuf {
 /// The OS Music folder, or `~/Music`.
 pub fn default_music_dir() -> PathBuf {
     dirs::audio_dir()
-        .or_else(|| home().map(|h| h.join("Music")))
+        .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
         .unwrap_or_else(|| PathBuf::from("Music"))
 }
 
@@ -54,7 +50,7 @@ pub fn expand(s: &str) -> PathBuf {
     match (
         s.strip_prefix("~/")
             .or(if s == "~" { Some("") } else { None }),
-        home(),
+        dirs::home_dir(),
     ) {
         (Some(rest), Some(h)) => h.join(rest),
         _ => PathBuf::from(s),
@@ -63,7 +59,7 @@ pub fn expand(s: &str) -> PathBuf {
 
 /// A full path as people read it, with `~` for the home folder.
 pub fn label(path: &Path) -> String {
-    if let Some(h) = home() {
+    if let Some(h) = dirs::home_dir() {
         if let Ok(rest) = path.strip_prefix(&h) {
             if rest.as_os_str().is_empty() {
                 return "~".into();
