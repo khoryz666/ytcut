@@ -15,7 +15,6 @@ ytcut is a music player for the terminal. It downloads audio from YouTube, cuts 
 ## What it does
 
 | | |
-|---|---|
 | **Play** | Plays your Music folder, with shuffle and repeat. |
 | **Add** | Paste a link and set a start and end if you like. The download runs while you listen. |
 | **Cut** | Keep part of a song you have, saved as a new song. The original stays. |
