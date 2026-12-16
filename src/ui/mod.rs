@@ -695,7 +695,7 @@ fn player(app: &App, buf: &mut Buffer, p: PlayerArea) {
     }
 }
 
-/// The logo, as half blocks. See design/empty.txt.
+/// The logo, as half blocks.
 const LOGO: [&str; 10] = [
     "█▄",
     "████▄▄",

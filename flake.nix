@@ -27,7 +27,7 @@
           # A test checks that the README's quick commands still parse.
           ./README.md
           # The interface tests compare each screen with its design.
-          (lib.fileset.fileFilter (file: file.hasExt "ans") ./design)
+          ./tests/design
         ];
       };
       ytcut = pkgs: pkgs.callPackage ./nix/package.nix { inherit src version; };

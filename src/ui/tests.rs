@@ -1,4 +1,4 @@
-//! The screens in `design/` drawn from real `App` states, compared cell by
+//! The screens in `tests/design/` drawn from real `App` states, compared cell by
 //! cell with the `.ans` files, and snapshots of the main states at four
 //! window sizes.
 
@@ -477,9 +477,9 @@ macro_rules! design {
         fn $test() {
             let diff = differences(
                 $name,
-                include_str!(concat!("../../design/", $name, ".ans")),
+                include_str!(concat!("../../tests/design/", $name, ".ans")),
             );
-            assert!(diff.is_empty(), "{} differs from design/{}.ans:\n{}", $name, $name, diff.join("\n"));
+            assert!(diff.is_empty(), "{} differs from tests/design/{}.ans:\n{}", $name, $name, diff.join("\n"));
         }
     )*};
 }

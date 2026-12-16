@@ -192,7 +192,7 @@ fn settings(app: &App, buf: &mut Buffer, y: u16, h: u16, row: usize, editing: Op
 }
 
 /// The helper programs being fetched before the first download, as in
-/// design/helpers.
+/// the helpers screen in tests/design/helpers.ans.
 fn helpers(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
     let w = app.width;
     let room = (w - 2 * M) as usize;
@@ -435,7 +435,7 @@ fn add(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
     );
 }
 
-/// The cut view, as in design/cut and design/small_cut.
+/// The cut view, as in tests/design/cut.ans and tests/design/small_cut.ans.
 fn cut(app: &App, buf: &mut Buffer, y: u16, h: u16, view: &CutView) {
     let w = app.width;
     let big = h >= 16;
