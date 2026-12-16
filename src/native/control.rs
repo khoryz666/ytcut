@@ -89,16 +89,16 @@ pub fn serve(addr: &Address, deliver: impl Fn(Call) + Send + Sync + 'static) -> 
     }
     #[cfg(unix)]
     let listener = {
-        use interprocess::os::unix::local_socket::ListenerOptionsExt;
         if let Some(dir) = addr.0.parent() {
             make_private_dir(dir)?;
         }
         // Nobody answered, so a file there is left over from a crash.
         let _ = std::fs::remove_file(&addr.0);
-        ListenerOptions::new()
-            .name(addr.name()?)
-            .mode(0o600)
-            .create_sync()?
+        let listener = ListenerOptions::new().name(addr.name()?).create_sync()?;
+        // By path, since macOS cannot fchmod a socket; the folder is private meanwhile.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&addr.0, std::fs::Permissions::from_mode(0o600))?;
+        listener
     };
     #[cfg(windows)]
     let listener = {

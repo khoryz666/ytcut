@@ -241,8 +241,17 @@ fn cancelling_ends_the_process_and_its_children_and_removes_the_files() {
     assert_eq!(r.unwrap_err(), "Download stopped.");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     let child = fs::read_to_string(s.root.join("child")).unwrap();
-    // Gone, or a killed child lingering as a zombie of a dead parent for a moment.
-    let state = fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
+    // Gone, or a killed child lingering as a zombie of a dead parent. The
+    // signal takes a moment to land.
+    let stat = || fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
+    let mut state = stat();
+    for _ in 0..40 {
+        if state.is_empty() || state.contains(") Z ") {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+        state = stat();
+    }
     assert!(
         state.is_empty() || state.contains(") Z "),
         "the child still runs: {state}"
