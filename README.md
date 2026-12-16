@@ -163,7 +163,13 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 scripts/check-diagrams.sh    # after changing docs/diagrams
 ```
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the program is built, with a diagram of its parts and one of what happens when you use it.
+### Architecture
+
+![Architecture of ytcut](docs/diagrams/architecture.drawio.svg)
+
+![Flow of ytcut](docs/diagrams/flow.drawio.svg)
+
+The diagrams are `.drawio.svg` files: open them in [draw.io](https://app.diagrams.net) to edit, and `scripts/check-diagrams.sh` checks them in CI.
 
 ### Website
 
