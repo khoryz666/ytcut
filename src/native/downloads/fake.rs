@@ -23,8 +23,11 @@ impl Setup {
         fs::create_dir_all(root.join("music")).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-yt-dlp.sh");
         let wrapper = root.join("yt-dlp");
+        // Write then rename: an open write handle inherited by a parallel
+        // test's fork would make exec fail with "text file busy".
+        let tmp = root.join("yt-dlp.tmp");
         fs::write(
-            &wrapper,
+            &tmp,
             format!(
                 "#!/bin/sh\nFAKE_DIR='{}' exec sh '{}' \"$@\"\n",
                 root.display(),
@@ -32,7 +35,8 @@ impl Setup {
             ),
         )
         .unwrap();
-        crate::native::tools::make_executable(&wrapper).unwrap();
+        crate::native::tools::make_executable(&tmp).unwrap();
+        fs::rename(&tmp, &wrapper).unwrap();
         let tools = Tools {
             yt_dlp: wrapper,
             ffmpeg: root.join("no-ffmpeg"),
