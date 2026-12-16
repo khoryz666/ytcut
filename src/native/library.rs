@@ -240,11 +240,21 @@ pub fn free_name(dir: &Path, base: &str, ext: &str, except: Option<&Path>) -> Pa
             format!("{base} {n}.{ext}")
         };
         let p = dir.join(name);
-        if !p.exists() || Some(p.as_path()) == except {
+        if !p.exists() || Some(p.as_path()) == except || only_case_differs(&p, except) {
             return p;
         }
         n += 1;
     }
+}
+
+/// `p` is `except` in other letter case and no other file has exactly its
+/// name: on a disk that ignores case, `p.exists()` only found `except` itself.
+fn only_case_differs(p: &Path, except: Option<&Path>) -> bool {
+    let (Some(e), Some(dir), Some(name)) = (except, p.parent(), p.file_name()) else {
+        return false;
+    };
+    p.to_string_lossy().to_lowercase() == e.to_string_lossy().to_lowercase()
+        && fs::read_dir(dir).is_ok_and(|d| !d.flatten().any(|x| x.file_name() == name))
 }
 
 /// The file name for a song: "Artist - Title" or "Title".
@@ -555,6 +565,21 @@ mod tests {
         fs::write(dir.join("Kopi 2.m4a"), "x").unwrap();
         assert_eq!(free_name(&dir, "Kopi", "m4a", None), dir.join("Kopi 3.m4a"));
         assert_eq!(free_name(&dir, "Tea", "m4a", None), dir.join("Tea.m4a"));
+        // Renaming only the letter case keeps the name, unless another file has it.
+        fs::write(dir.join("tea.m4a"), "x").unwrap();
+        assert!(only_case_differs(
+            &dir.join("Tea.m4a"),
+            Some(&dir.join("tea.m4a"))
+        ));
+        assert!(!only_case_differs(
+            &dir.join("kopi.m4a"),
+            Some(&dir.join("Kopi 2.m4a"))
+        ));
+        fs::write(dir.join("Tea.m4a"), "x").unwrap();
+        assert_eq!(
+            free_name(&dir, "Tea", "m4a", Some(&dir.join("tea.m4a"))),
+            dir.join("Tea 2.m4a")
+        );
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(song_name("Kopi", "Static"), "Static - Kopi");
         assert_eq!(song_name("Static - Kopi", "Static"), "Static - Kopi");
