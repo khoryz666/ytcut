@@ -20,8 +20,8 @@ use crate::text;
 /// Downloads that run at the same time; the others wait.
 const MAX_RUNNING: usize = 2;
 
-/// Where yt-dlp keeps unfinished files, inside the music folder. Every download
-/// gets its own folder in here, holding a locked file while the download runs.
+/// Where downloads and cuts keep unfinished files, inside the music folder. Each
+/// gets its own folder in here, holding a locked file while it runs.
 pub const TEMP_DIR: &str = ".ytcut-tmp";
 const OWNER_LOCK: &str = "owner.lock";
 
@@ -29,13 +29,13 @@ static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
 
 /// A download's own temporary folder, removed when dropped. The lock inside it
 /// tells other ytcut processes that the folder is still in use.
-struct TempDir {
-    path: PathBuf,
+pub(crate) struct TempDir {
+    pub(crate) path: PathBuf,
     _lock: fs::File,
 }
 
 impl TempDir {
-    fn create(out: &Path) -> io::Result<TempDir> {
+    pub(crate) fn create(out: &Path) -> io::Result<TempDir> {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let name = format!("{}-{n}", std::process::id());
         let path = out.join(TEMP_DIR).join(name);

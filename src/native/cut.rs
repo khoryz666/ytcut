@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::app::range_label;
-use crate::native::downloads::move_file;
+use crate::native::downloads::{move_file, TempDir};
 use crate::native::library::{self, clean_name, free_name};
 
 /// Why a cut was not saved.
@@ -131,13 +131,15 @@ pub fn cut(
     if base.is_empty() {
         return Err(Error::Failed("Type a name first.".into()));
     }
-    // Work on a hidden file that the library does not list, then move it.
-    let tmp = Temp::create(dir, &ext).map_err(|e| {
+    // Work in a hidden folder that the library does not list and the next
+    // start cleans up after a crash, then move the file out.
+    let temp = TempDir::create(dir).map_err(|e| {
         Error::Failed(format!(
             "Could not write in the music folder: {}.",
             crate::native::store::plain_io(&e)
         ))
     })?;
+    let tmp = temp.path.join(format!("cut.{ext}"));
     let mut cmd = Command::new(ffmpeg);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -173,11 +175,11 @@ pub fn cut(
             cmd.args(args);
         }
     }
-    cmd.arg(&tmp.path);
+    cmd.arg(&tmp);
     let out = cmd
         .output()
         .map_err(|e| Error::Failed(format!("Could not run ffmpeg: {e}.")))?;
-    let made = fs::metadata(&tmp.path).is_ok_and(|m| m.len() > 0);
+    let made = fs::metadata(&tmp).is_ok_and(|m| m.len() > 0);
     if !out.status.success() || !made {
         if matches!(how, Method::CopySeekInput | Method::CopySeekOutput) {
             return Err(Error::NeedsConversion);
@@ -194,12 +196,12 @@ pub fn cut(
         )));
     }
     let label = range_label(start, end);
-    let title = library::copy_tags(src, &tmp.path, name, &label)
+    let title = library::copy_tags(src, &tmp, name, &label)
         .map_err(|e| Error::Failed(format!("Could not copy the tags to the new song: {e}.")))?;
     // Never replace a file: take the next free name if one appears meanwhile.
     loop {
         let to = free_name(dir, &base, &ext, None);
-        match move_file(&tmp.path, &to) {
+        match move_file(&tmp, &to) {
             Ok(()) => return Ok((to, title)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
@@ -209,35 +211,6 @@ pub fn cut(
                 )))
             }
         }
-    }
-}
-
-/// A hidden file in the music folder, removed unless it was moved away.
-struct Temp {
-    path: PathBuf,
-}
-
-impl Temp {
-    fn create(dir: &Path, ext: &str) -> io::Result<Temp> {
-        let mut n = 0u32;
-        loop {
-            let path = dir.join(format!(".ytcut-cut-{}-{n}.{ext}", std::process::id()));
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(_) => return Ok(Temp { path }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && n < 100 => n += 1,
-                Err(e) => return Err(e),
-            }
-        }
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
     }
 }
 
