@@ -305,7 +305,7 @@ pub fn look_up(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkIn
 }
 
 fn look_up_once(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkInfo, String> {
-    parse_link(url)?;
+    let link = parse_link(url)?;
     let out = yt_dlp(tools, browser)
         .args(["--dump-json", "--skip-download", url])
         .stderr(Stdio::piped())
@@ -326,7 +326,6 @@ fn look_up_once(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkI
         .into_iter()
         .find(|c| !c.is_empty())
         .unwrap_or_default();
-    let link = parse_link(url)?;
     Ok(LinkInfo {
         url: url.trim().to_string(),
         id: [s("id")]
