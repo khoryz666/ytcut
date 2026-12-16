@@ -1,7 +1,7 @@
 //! Saving part of a song as a new file with ffmpeg, keeping its tags and
 //! cover. The original file is never changed.
 //!
-//! How each format is cut, chosen by measuring (see PROGRESS.md):
+//! How each format is cut, chosen by measuring:
 //! - m4a, m4b, aac and mp3 are copied without converting. m4a starts at
 //!   the exact time (with an edit list), mp3 within about 5 ms; the end is
 //!   rounded up to the next audio frame, about 21 ms over.

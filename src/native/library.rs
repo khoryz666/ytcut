@@ -19,7 +19,7 @@ use crate::native::store::plain_io;
 
 pub const MAX_NAME_BYTES: usize = 200;
 
-/// Formats the decoder plays. Opus is left out: see the README.
+/// Formats the decoder plays. Opus is left out: rodio cannot decode it yet.
 pub const AUDIO_EXTENSIONS: [&str; 8] = ["m4a", "mp3", "m4b", "aac", "ogg", "oga", "flac", "wav"];
 
 pub const VIDEO_EXTENSIONS: [&str; 9] = [
