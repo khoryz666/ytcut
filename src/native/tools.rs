@@ -351,6 +351,7 @@ fn install(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, Option<u64>
     let temp = dest.with_extension("download");
     let _ = fs::remove_dir_all(&temp);
     fs::create_dir_all(&temp)?;
+    let _cleanup = Scratch(temp.clone());
 
     let file_name = asset.url.rsplit('/').next().unwrap_or_default();
     let inside = asset.inside.as_deref();
@@ -454,8 +455,17 @@ fn install(asset: &Asset, dest: &Path, progress: &mut dyn FnMut(u64, Option<u64>
     // `rename` won't overwrite on Windows, so remove any stale copy first.
     let _ = fs::remove_file(dest);
     fs::rename(&program, dest)?;
-    let _ = fs::remove_dir_all(&temp);
     Ok(())
+}
+
+/// A download folder, removed however `install` ends: an ffmpeg archive and
+/// its unpacked tar take some 300 MB.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[cfg(unix)]
@@ -550,6 +560,21 @@ mod tests {
             "\r\nAlgorithm : SHA256\r\nHash      : {HASH}\r\nPath      : C:\\a\\deno.zip\r\n"
         );
         assert_eq!(expected_hash(&sums, "deno.zip"), Some(HASH));
+    }
+
+    #[test]
+    fn a_failed_install_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("ytcut-install-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("ffmpeg");
+        let asset = Asset {
+            url: "http://127.0.0.1:1/ffmpeg.zip".into(),
+            sums: "http://127.0.0.1:1/sums".into(),
+            inside: Some("ffmpeg".into()),
+        };
+        assert!(install(&asset, &dest, &mut |_, _| {}).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
