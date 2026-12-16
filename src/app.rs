@@ -1266,7 +1266,8 @@ impl App {
                     fx.push(Effect::SaveSettings(s));
                 }
             },
-            Key::Char('q') => fx.push(Effect::Quit(self.saved_state())),
+            Key::Char('q') if self.jobs.is_empty() => fx.push(Effect::Quit(self.saved_state())),
+            Key::Char('q') => return Overlay::QuitWhileDownloading,
             _ => {}
         }
         Overlay::Settings(form)

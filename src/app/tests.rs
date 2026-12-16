@@ -385,6 +385,12 @@ fn pasting_a_link_opens_the_add_drawer_and_enter_downloads() {
     assert_eq!(app.overlay, Overlay::QuitWhileDownloading);
     let fx = typ(&mut app, "n");
     assert!(fx.is_empty());
+    // From the settings too.
+    typ(&mut app, ",");
+    let fx = typ(&mut app, "q");
+    assert!(fx.is_empty());
+    assert_eq!(app.overlay, Overlay::QuitWhileDownloading);
+    typ(&mut app, "n");
     update(
         &mut app,
         Msg::JobDone {

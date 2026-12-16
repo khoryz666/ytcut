@@ -630,17 +630,31 @@ enum Cmd {
 /// Runs lookups and downloads off the interface thread.
 pub struct Downloads {
     tx: Sender<Cmd>,
+    running: Running,
+}
+
+/// The downloads under way, shared so that dropping `Downloads` can stop them.
+type Running = Arc<Mutex<Vec<(u32, Cancel)>>>;
+
+impl Drop for Downloads {
+    /// yt-dlp runs in its own process group, so it outlives ytcut unless stopped here.
+    fn drop(&mut self) {
+        for (_, c) in self.running.lock().unwrap().iter() {
+            c.cancel();
+        }
+    }
 }
 
 impl Downloads {
     pub fn start(out: Sender<Msg>, dir: PathBuf, browser: Option<String>) -> Downloads {
         let (tx, rx) = mpsc::channel();
-        let back = tx.clone();
+        let running = Running::default();
+        let shared = running.clone();
         thread::Builder::new()
             .name("downloads".into())
-            .spawn(move || manage(rx, back, out, dir, browser))
+            .spawn(move || manage(rx, shared, out, dir, browser))
             .expect("could not start the downloads thread");
-        Downloads { tx }
+        Downloads { tx, running }
     }
     pub fn look_up(&self, url: String) {
         let _ = self.tx.send(Cmd::LookUp(url));
@@ -666,13 +680,9 @@ impl Downloads {
     }
 }
 
-enum Done {
-    Finished(u32),
-}
-
 fn manage(
     rx: Receiver<Cmd>,
-    _back: Sender<Cmd>,
+    running: Running,
     out: Sender<Msg>,
     mut dir: PathBuf,
     mut browser: Option<String>,
@@ -716,24 +726,15 @@ fn manage(
             Ok(r)
         }
     };
-    let (done_tx, done_rx) = mpsc::channel::<Done>();
     let mut waiting: VecDeque<DownloadRequest> = VecDeque::new();
-    let mut running: Vec<(u32, Cancel)> = Vec::new();
     loop {
         // Wake for commands, and for finished downloads to start waiting ones.
         let cmd = match rx.recv_timeout(std::time::Duration::from_millis(200)) {
             Ok(c) => Some(c),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                for (_, c) in &running {
-                    c.cancel();
-                }
-                return;
-            }
+            // `Downloads` was dropped, and stopped the running ones.
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
-        while let Ok(Done::Finished(id)) = done_rx.try_recv() {
-            running.retain(|(r, _)| *r != id);
-        }
         match cmd {
             Some(Cmd::LookUp(url)) => {
                 let out = out.clone();
@@ -763,7 +764,7 @@ fn manage(
             }
             Some(Cmd::Cancel(id)) => {
                 waiting.retain(|r| r.id != id);
-                if let Some((_, c)) = running.iter().find(|(r, _)| *r == id) {
+                if let Some((_, c)) = running.lock().unwrap().iter().find(|(r, _)| *r == id) {
                     c.cancel();
                 }
             }
@@ -773,15 +774,15 @@ fn manage(
             }
             None => {}
         }
-        while running.len() < MAX_RUNNING {
+        while running.lock().unwrap().len() < MAX_RUNNING {
             let Some(req) = waiting.pop_front() else {
                 break;
             };
             let cancel = Cancel::default();
-            running.push((req.id, cancel.clone()));
-            let (out, done, get, dir, browser) = (
+            running.lock().unwrap().push((req.id, cancel.clone()));
+            let (out, running, get, dir, browser) = (
                 out.clone(),
-                done_tx.clone(),
+                running.clone(),
                 get_tools.clone(),
                 dir.clone(),
                 browser.clone(),
@@ -799,7 +800,7 @@ fn manage(
                     Ok(path) => Msg::JobDone { id, path },
                     Err(message) => Msg::JobFailed { id, message },
                 });
-                let _ = done.send(Done::Finished(id));
+                running.lock().unwrap().retain(|(r, _)| *r != id);
             });
         }
     }
