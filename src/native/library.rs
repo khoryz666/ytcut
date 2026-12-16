@@ -564,10 +564,15 @@ mod tests {
             &dir.join("kopi.m4a"),
             Some(&dir.join("Kopi 2.m4a"))
         ));
+        // On a disk that ignores case, as on macOS and Windows, this writes tea.m4a again.
         fs::write(dir.join("Tea.m4a"), "x").unwrap();
+        let two_files = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name() == "Tea.m4a");
         assert_eq!(
             free_name(&dir, "Tea", "m4a", Some(&dir.join("tea.m4a"))),
-            dir.join("Tea 2.m4a")
+            dir.join(if two_files { "Tea 2.m4a" } else { "Tea.m4a" })
         );
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(song_name("Kopi", "Static"), "Static - Kopi");
