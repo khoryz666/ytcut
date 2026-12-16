@@ -1,11 +1,6 @@
 //! yt-dlp, ffmpeg and deno. A working copy on PATH comes first, ytcut's own
 //! copy second. Missing ones are downloaded from their own releases, with
 //! progress, and checked against the checksums published there; a program
-//! only appears in place once complete.
-
-//! yt-dlp, ffmpeg and deno. A working copy on PATH comes first, ytcut's own
-//! copy second. Missing ones are downloaded from their own releases, with
-//! progress, and checked against the checksums published there; a program
 //! only appears in place once complete. Where no official build exists for
 //! this system, the person is told which package to install.
 
