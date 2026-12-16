@@ -112,17 +112,6 @@ pub fn read_tags(path: &Path) -> Tags {
     t
 }
 
-/// The comment tag, where downloads keep their source link.
-pub fn read_comment(path: &Path) -> Option<String> {
-    let file = Probe::open(path)
-        .ok()?
-        .options(ParseOptions::new().read_cover_art(false))
-        .read()
-        .ok()?;
-    let tag = file.primary_tag().or_else(|| file.first_tag())?;
-    tag.comment().map(|s| s.into_owned())
-}
-
 /// Write title, artist and comment tags. Empty values are left as they are.
 pub fn write_tags(path: &Path, title: &str, artist: &str, comment: &str) -> Result<(), String> {
     let mut file = Probe::open(path)
