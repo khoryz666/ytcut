@@ -164,7 +164,11 @@ pub fn call(addr: &Address, cmd: &str) -> io::Result<Option<Value>> {
 }
 
 fn send(conn: &Stream, cmd: &str) -> io::Result<Value> {
-    conn.set_recv_timeout(Some(Duration::from_secs(5)))?;
+    // Windows named pipes have no read timeout; there the read just waits.
+    match conn.set_recv_timeout(Some(Duration::from_secs(5))) {
+        Err(e) if e.kind() != io::ErrorKind::Unsupported => return Err(e),
+        _ => {}
+    }
     writeln!(&*conn, "{}", json!({ "cmd": cmd }))?;
     let mut line = String::new();
     BufReader::new(conn).read_line(&mut line)?;

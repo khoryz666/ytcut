@@ -241,11 +241,10 @@ fn cancelling_ends_the_process_and_its_children_and_removes_the_files() {
     assert_eq!(r.unwrap_err(), "Download stopped.");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     let child = fs::read_to_string(s.root.join("child")).unwrap();
-    let alive = Path::new(&format!("/proc/{}", child.trim())).exists();
-    // A killed child can linger as a zombie of a dead parent for a moment.
+    // Gone, or a killed child lingering as a zombie of a dead parent for a moment.
     let state = fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
     assert!(
-        !alive || state.contains(") Z "),
+        state.is_empty() || state.contains(") Z "),
         "the child still runs: {state}"
     );
     assert!(s.left().is_empty(), "temporary files stay: {:?}", s.left());
