@@ -400,6 +400,8 @@ pub enum Msg {
         title: String,
     },
     SettingsSaved(Settings),
+    /// The music folder chosen in settings did not exist, so it was made.
+    FolderMade(String),
     /// A cut was saved as a new song.
     CutSaved {
         path: PathBuf,
@@ -1824,6 +1826,9 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 app.notify(format!("Reading {}.", app.settings.library_label));
             }
         }
+        Msg::FolderMade(label) => app.notify(format!(
+            "{label} is a new, empty folder. If the name is wrong, change it in settings (,)."
+        )),
         Msg::CutSaved { path, title } => app.cut_saved(path, title, &mut fx),
         Msg::CutFailed(reason) => app.cut_stopped(Stage::Marking, Some(reason)),
         Msg::CutNeedsFfmpeg => app.cut_stopped(Stage::NeedsFfmpeg, None),

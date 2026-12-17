@@ -1068,3 +1068,15 @@ fn the_shell_can_pause_play_skip_and_stop() {
     let fx = update(&mut app, Msg::Remote(Remote::Stop));
     assert!(matches!(&fx[..], [Effect::Quit(_)]));
 }
+
+#[test]
+fn a_folder_made_by_settings_is_pointed_out() {
+    let mut app = app_with(3);
+    let mut s = app.settings.clone();
+    s.library_dir = PathBuf::from("/m/Musci");
+    s.library_label = "/m/Musci".into();
+    update(&mut app, Msg::SettingsSaved(s));
+    update(&mut app, Msg::FolderMade("/m/Musci".into()));
+    let text = &app.notice.as_ref().unwrap().text;
+    assert!(text.contains("/m/Musci is a new, empty folder"), "{text}");
+}

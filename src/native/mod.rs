@@ -95,14 +95,23 @@ impl Outside {
                     });
                 }
                 Effect::SaveSettings(s) => {
-                    let _ = self.tx.send(match store::save_settings(s) {
+                    // A typed folder that does not exist is made, which a
+                    // typo would do too, so say so.
+                    let new = !store::expand(&s.library_label).exists();
+                    match store::save_settings(s) {
                         Ok(s) => {
                             self.downloads
                                 .settings(s.library_dir.clone(), s.sign_in.clone());
-                            Msg::SettingsSaved(s)
+                            let label = s.library_label.clone();
+                            let _ = self.tx.send(Msg::SettingsSaved(s));
+                            if new {
+                                let _ = self.tx.send(Msg::FolderMade(label));
+                            }
                         }
-                        Err(e) => Msg::Error(e),
-                    });
+                        Err(e) => {
+                            let _ = self.tx.send(Msg::Error(e));
+                        }
+                    }
                 }
                 Effect::SaveState(s) => {
                     if self.save_state {
