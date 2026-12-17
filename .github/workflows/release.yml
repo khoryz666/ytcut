@@ -2,11 +2,15 @@ name: Release
 
 # Runs when a version tag is pushed (scripts/release.sh makes it). Each job
 # waits for the one before it. Publishing to crates.io comes last, because a
-# crates.io version can never be replaced. See RELEASING.md.
+# crates.io version can never be replaced. The README's Release section
+# lists the one-time setup.
 
 on:
   push:
     tags: ['v*']
+  # A trial run: Actions → Release → Run workflow builds every download and
+  # keeps them as the run's artifacts, without releasing or publishing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,13 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/check-release.sh "$GITHUB_REF_NAME"
+      - if: github.ref_type == 'tag'
+        run: scripts/check-release.sh "$GITHUB_REF_NAME"
 
   checks:
     needs: versions
     uses: ./.github/workflows/ci.yml
 
-  build:
+  # Linux builds run in Ubuntu 22.04, so they link against its older glibc
+  # (2.35) and start on any Linux from 2022 on. Built on the runner itself,
+  # they needed the runner's glibc and failed on Ubuntu 24.04.
+  build-linux:
     needs: checks
     strategy:
       matrix:
@@ -32,6 +40,35 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    container: ubuntu:22.04
+    steps:
+      - name: Build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev pkg-config libasound2-dev binutils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Runs on glibc 2.35
+        run: scripts/check-glibc.sh target/${{ matrix.target }}/release/ytcut 2.35
+      - name: Archive
+        run: tar -C target/${{ matrix.target }}/release -czf ytcut-${{ matrix.target }}.tar.gz ytcut
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: ytcut-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  build:
+    needs: checks
+    strategy:
+      matrix:
+        include:
           - os: macos-latest
             target: aarch64-apple-darwin
           - os: windows-latest
@@ -40,8 +77,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }} && rustup default stable
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Build
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
@@ -60,7 +95,8 @@ jobs:
 
   github:
     name: GitHub release
-    needs: build
+    needs: [build-linux, build]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,6 +131,7 @@ jobs:
   crates-io:
     name: Publish to crates.io
     needs: github
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # Trusted publishing: crates.io trusts this workflow in this environment,
     # so no token is stored anywhere.
