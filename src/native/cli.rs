@@ -316,7 +316,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             println!(
                 "ytcut no longer updates itself. Update it {}.",
                 match update::this_install() {
-                    update::Install::Cargo => "with: cargo install ytcut".to_string(),
+                    update::Install::Cargo => "with: cargo install ytcut --locked".to_string(),
                     other => update::how_to_update(other),
                 }
             );

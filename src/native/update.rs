@@ -55,7 +55,7 @@ pub fn notice(current: &Version, latest: &Version, install: Install) -> Option<S
     match install {
         Install::Nix => None,
         Install::Cargo => Some(format!(
-            "ytcut {latest} is out. Update with: cargo install ytcut"
+            "ytcut {latest} is out. Update with: cargo install ytcut --locked"
         )),
         Install::Other => Some(format!("ytcut {latest} is out: {RELEASES}")),
     }
@@ -64,7 +64,7 @@ pub fn notice(current: &Version, latest: &Version, install: Install) -> Option<S
 /// How to update this copy, for `ytcut update` and `ytcut doctor`.
 pub fn how_to_update(install: Install) -> String {
     match install {
-        Install::Cargo => "cargo install ytcut".into(),
+        Install::Cargo => "cargo install ytcut --locked".into(),
         Install::Nix => "with Nix, the way ytcut was installed".into(),
         Install::Other => format!("download it from {RELEASES}"),
     }
@@ -152,7 +152,7 @@ mod tests {
         let (cur, new) = (v("0.5.0"), v("0.6.1"));
         assert_eq!(
             notice(&cur, &new, Install::Cargo).unwrap(),
-            "ytcut 0.6.1 is out. Update with: cargo install ytcut"
+            "ytcut 0.6.1 is out. Update with: cargo install ytcut --locked"
         );
         assert!(notice(&cur, &new, Install::Other)
             .unwrap()
