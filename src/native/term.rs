@@ -220,20 +220,30 @@ pub fn run(settings: Settings) -> Result<()> {
     drop(terminal);
     match exit {
         Some(Exit::Detach(handover)) => {
-            let _ = store::save_state(&handover.state);
+            save_on_quit(&handover.state);
             if detach(&settings, &addr, &handover) {
                 println!("Still playing. Run ytcut to come back, or ytcut stop to stop.");
             } else {
                 println!("The background player did not start, so the music stopped.");
             }
         }
-        Some(Exit::Quit(state)) => {
-            let _ = store::save_state(&state);
-        }
+        Some(Exit::Quit(state)) => save_on_quit(&state),
         None => {}
     }
     drop(outside);
     Ok(())
+}
+
+/// Save the song and place for next time, and say so when that fails:
+/// otherwise ytcut would just open at the start with no reason given.
+fn save_on_quit(state: &app::SavedState) {
+    if let Err(e) = store::save_state(state) {
+        eprintln!(
+            "ytcut: could not save where you were in {} ({}), so it will open at the start next time.",
+            store::label(&store::state_dir()),
+            store::plain_io(&e)
+        );
+    }
 }
 
 /// Hand the music to a new background player and wait until it plays, so
