@@ -149,8 +149,8 @@ fn cuts_keep_the_right_seconds_in_every_format() {
         let src = source(&ffmpeg, &d, ext);
         let before = fs::read(&src).unwrap();
         let (out, title) = cut(&ffmpeg, &src, start, end, None, false).unwrap();
-        assert_eq!(out, d.join(format!("Tones (0.02-0.06).{ext}")));
-        assert_eq!(title, "Tones (0.02-0.06)");
+        assert_eq!(out, d.join(format!("Tones (0.02-0.07).{ext}")));
+        assert_eq!(title, "Tones (0.02-0.07)");
         assert_eq!(
             fs::read(&src).unwrap(),
             before,
@@ -210,13 +210,13 @@ fn tags_and_cover_are_kept_and_nothing_is_overwritten() {
     library::write_cover(&src, cover.clone()).unwrap();
 
     let (out, title) = cut(&ffmpeg, &src, 1.0, 5.5, None, false).unwrap();
-    assert_eq!(title, "Low Tide Radio (0.01-0.05)");
+    assert_eq!(title, "Low Tide Radio (0.01-0.06)");
     assert_eq!(
         out.file_name().unwrap(),
-        "Marrow & Pine - Low Tide Radio (0.01-0.05).m4a"
+        "Marrow & Pine - Low Tide Radio (0.01-0.06).m4a"
     );
     let tags = library::read_tags(&out);
-    assert_eq!(tags.title.as_deref(), Some("Low Tide Radio (0.01-0.05)"));
+    assert_eq!(tags.title.as_deref(), Some("Low Tide Radio (0.01-0.06)"));
     assert_eq!(tags.artist.as_deref(), Some("Marrow & Pine"));
     assert_eq!(tags.video_id.as_deref(), Some("q8Zr2mVx0aE"));
     assert!(
@@ -235,7 +235,7 @@ fn tags_and_cover_are_kept_and_nothing_is_overwritten() {
     let (again, _) = cut(&ffmpeg, &src, 1.0, 5.5, None, false).unwrap();
     assert_eq!(
         again.file_name().unwrap(),
-        "Marrow & Pine - Low Tide Radio (0.01-0.05) 2.m4a"
+        "Marrow & Pine - Low Tide Radio (0.01-0.06) 2.m4a"
     );
     assert_eq!(fs::read(&out).unwrap(), first);
     // A name of one's own, and no hidden work files left behind.
@@ -279,4 +279,9 @@ fn names_say_which_part_was_kept() {
         "Low Tide Radio (0.27-2.42)"
     );
     assert_eq!(range_label(3725.0, 3790.0), "1.02.05-1.03.10");
+    // The name and the length on screen round the same way.
+    assert_eq!(range_label(3.6, 7.4), "0.04-0.07");
+    assert_eq!(crate::app::kept(3.6, 7.4), "0:03");
+    assert_eq!(range_label(3.4, 7.6), "0.03-0.08");
+    assert_eq!(crate::app::kept(3.4, 7.6), "0:05");
 }

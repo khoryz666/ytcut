@@ -14,7 +14,7 @@ use crate::text;
 use crate::ui;
 
 mod cut;
-pub use cut::{range_label, CutView, Marker, Stage, END_PREVIEW, MIN_CUT};
+pub use cut::{kept, range_label, CutView, Marker, Stage, END_PREVIEW, MIN_CUT};
 
 /// Seconds a notice stays: information, then errors.
 const INFO_SECS: f64 = 4.0;

@@ -90,9 +90,15 @@ impl CutView {
 pub fn range_label(start: f64, end: f64) -> String {
     format!(
         "{}-{}",
-        text::time(start).replace(':', "."),
-        text::time(end).replace(':', ".")
+        text::time(start.round()).replace(':', "."),
+        text::time(end.round()).replace(':', ".")
     )
+}
+
+/// The length of a part as the screen says it, from the same whole seconds
+/// as its name, so that "keeps 0:04" goes with "(0.03-0.07)".
+pub fn kept(start: f64, end: f64) -> String {
+    text::time(end.round() - start.round())
 }
 
 /// A time on a thousandth of a second, so that steps do not drift.

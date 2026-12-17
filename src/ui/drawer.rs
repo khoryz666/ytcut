@@ -386,7 +386,7 @@ fn add(app: &App, buf: &mut Buffer, y: u16, h: u16, form: &AddForm) {
                 end: Some(end),
             },
             None,
-        ) => Some((format!("keeps {}", text::time(end - start)), TEXT)),
+        ) => Some((format!("keeps {}", crate::app::kept(*start, *end)), TEXT)),
         (None, Keep::Whole, Some(len)) => Some((format!("all {}", text::time(len)), TEXT)),
         _ => None,
     };
@@ -443,7 +443,7 @@ fn cut(app: &App, buf: &mut Buffer, y: u16, h: u16, view: &CutView) {
     let bold = st(TEXT, SHEET).add_modifier(Modifier::BOLD);
     // Cut  Title   Artist                keeps 2:15 of 3:32
     put(buf, M, y + 1, "Cut", bold);
-    let keeps = text::time(view.end - view.start);
+    let keeps = crate::app::kept(view.start, view.end);
     let keeps = if big {
         format!("keeps {keeps} of {}", text::time(view.len))
     } else {
