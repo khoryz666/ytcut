@@ -4,6 +4,23 @@ All notable changes to ytcut are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ytcut uses
 [semantic versioning](https://semver.org/).
 
+## [0.5.2] - unreleased
+
+### Fixed
+
+- The Linux downloads run on Ubuntu 22.04, Debian 12 and newer again. 0.5.1's needed glibc 2.43 and did not start on Ubuntu 24.04.
+- Settings show their own messages, such as a volume that is not a number, instead of hiding them behind the settings sheet.
+- A music folder typed in settings that did not exist yet is pointed out, so a typo does not go unnoticed.
+- Quitting says so when the song and place could not be saved for next time.
+- A cut's name and the length shown while cutting round the same way.
+- `ytcut doctor` names the program, not the file behind Nix's wrapper.
+
+### Changed
+
+- `--out` is offered only by the commands that use the music folder: `add`, `cut`, `play`, `list`, `rm`, `doctor` and the interface.
+- Update hints say `cargo install ytcut --locked`, as the README does.
+- The release workflow can be run by hand to build every download without releasing.
+
 ## [0.5.1] - 2026-12-16
 
 ### Fixed
@@ -115,6 +132,8 @@ All notable changes to ytcut are listed here. The format follows
 
 First release: download the audio of a YouTube video, keep the part you want, and play your songs.
 
+[0.5.2]: https://github.com/khoryz666/ytcut/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/khoryz666/ytcut/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/khoryz666/ytcut/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/khoryz666/ytcut/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/khoryz666/ytcut/compare/v0.4.2...v0.4.3
