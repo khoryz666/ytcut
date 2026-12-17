@@ -2,7 +2,7 @@
 //! with how to fix it. It prints no cookies, tokens or song lists.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::app::Settings;
@@ -63,6 +63,19 @@ fn helper_line(name: &str, f: &Found, can_download: bool) -> (String, String) {
     }
 }
 
+/// The program people run. Nix installs ytcut as a wrapper script that runs
+/// `.ytcut-wrapped` beside it; the wrapper is what to name.
+fn unwrapped(exe: PathBuf) -> PathBuf {
+    let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    match name
+        .strip_prefix('.')
+        .and_then(|n| n.strip_suffix("-wrapped"))
+    {
+        Some(real) if !real.is_empty() => exe.with_file_name(real),
+        _ => exe,
+    }
+}
+
 fn lower_first(s: &str) -> String {
     let mut c = s.chars();
     c.next()
@@ -76,7 +89,7 @@ pub fn report(settings: &Settings, f: &Facts) -> (String, usize) {
     let mut problems: Vec<String> = Vec::new();
     let install = update::this_install();
     let exe = std::env::current_exe()
-        .map(|p| store::label(&p))
+        .map(|p| store::label(&unwrapped(p)))
         .unwrap_or_default();
     let _ = writeln!(out, "ytcut {} at {exe}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(out, "  to update: {}", update::how_to_update(install));
@@ -180,6 +193,14 @@ pub fn report(settings: &Settings, f: &Facts) -> (String, usize) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn names_the_nix_wrapper_not_the_file_behind_it() {
+        let bin = Path::new("/nix/store/abc-ytcut-0.5.1/bin");
+        assert_eq!(unwrapped(bin.join(".ytcut-wrapped")), bin.join("ytcut"));
+        assert_eq!(unwrapped(bin.join("ytcut")), bin.join("ytcut"));
+        assert_eq!(unwrapped(bin.join(".-wrapped")), bin.join(".-wrapped"));
+    }
 
     #[test]
     fn problems_come_with_what_to_do() {
