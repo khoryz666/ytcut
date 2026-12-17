@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare a release: set the version (unless it is already set), date its
 # changelog entry, run every check, commit and tag. It never pushes; it
-# prints the push command for you to run. See RELEASING.md.
+# prints the push command for you to run. See "Release" in the README.
 #
 #   scripts/release.sh 0.5.0
 set -euo pipefail
@@ -31,7 +31,7 @@ newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n1)"
     die "$version is lower than the current version $current"
 
 grep -q "^## \[$version\]" CHANGELOG.md ||
-    die "CHANGELOG.md has no entry for $version; write one first (see RELEASING.md)"
+    die "CHANGELOG.md has no entry for $version; write one first, as "## [$version] - unreleased""
 
 if [[ "$version" != "$current" ]]; then
     sed -i.bak "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml && rm -f Cargo.toml.bak

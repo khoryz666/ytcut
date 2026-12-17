@@ -65,8 +65,8 @@ ytcut doctor                                   # check that everything works
 
 | System | |
 |---|---|
-| Linux, macOS, Windows | Download from [Releases](https://github.com/khoryz666/ytcut/releases/latest), unpack, run `ytcut`. |
-| Cargo | `cargo install ytcut --locked` (needs a C compiler, and ALSA headers on Linux) |
+| Linux, macOS, Windows | Download from [Releases](https://github.com/khoryz666/ytcut/releases/latest), unpack, run `ytcut`. Linux needs Ubuntu 22.04, Debian 12 or newer; macOS needs Apple silicon. |
+| Cargo | `cargo install ytcut --locked` (needs Rust 1.89 and a C compiler; on Debian and Ubuntu, `sudo apt install build-essential pkg-config libasound2-dev`). Also for Intel Macs. |
 | Nix | `nix profile install github:khoryz666/ytcut` |
 
 On macOS, also run `brew install ffmpeg`. ytcut updates through whatever you installed it with; it never replaces itself.
@@ -91,6 +91,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ## Release
 
-1. Add a section to `CHANGELOG.md`.
-2. Run `scripts/release.sh X.Y.Z`, then push the tag it prints.
-3. The release workflow builds, publishes to GitHub and crates.io, and deploys the website.
+1. Add a section to `CHANGELOG.md` headed `## [X.Y.Z] - unreleased`; the script dates it.
+2. To try the builds first, run **Release** by hand from the Actions tab. It builds every download and keeps them on the run, without releasing.
+3. Run `scripts/release.sh X.Y.Z`, then push the tag it prints.
+4. The release workflow builds, publishes to GitHub and crates.io, and deploys the website.

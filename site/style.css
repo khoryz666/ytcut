@@ -1,7 +1,7 @@
 @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-700.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 
-/* The colours of AGENTS.md: ACCENT for the page, BG for text and the player. */
+/* The colours of src/ui/theme.rs: ACCENT for the page, BG for text and the player. */
 :root {
   --bg: #231a17;
   --accent: #8fb8de;

@@ -1,4 +1,5 @@
-//! The ten colours, each with one job. See "Colour" in AGENTS.md.
+//! The ten colours, each with one job. The website uses the same values in
+//! site/style.css.
 
 use ratatui::style::Color;
 
