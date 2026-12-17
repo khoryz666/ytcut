@@ -677,3 +677,20 @@ fn a_kept_search_shows_how_many_songs_it_shows() {
         .unwrap_or_default()
         .ends_with("142 songs"));
 }
+
+#[test]
+fn what_settings_say_shows_while_they_are_open() {
+    let mut app = playing(100, 30, SONGS, 5);
+    typ(&mut app, ",");
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Enter);
+    update(&mut app, Msg::Key(KeyPress::ctrl('u')));
+    typ(&mut app, "abc");
+    press(&mut app, Key::Enter);
+    assert!(
+        text_of(&app).contains("Volume is a number from 0 to 100."),
+        "{}",
+        text_of(&app)
+    );
+}

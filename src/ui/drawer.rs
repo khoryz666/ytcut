@@ -181,6 +181,16 @@ fn settings(app: &App, buf: &mut Buffer, y: u16, h: u16, row: usize, editing: Op
     let hy = y + h - 2;
     if editing.is_some() {
         hints(buf, hy, SHEET, &[("Enter", "save"), ("Esc", "cancel")]);
+    } else if let Some(n) = &app.notice {
+        // Settings cover the bottom line, so what a change says shows here.
+        let fg = if n.error { TAIL } else { TEXT };
+        put(
+            buf,
+            M,
+            hy,
+            &fit(&n.text, (w - 2 * M) as usize),
+            st(fg, SHEET),
+        );
     } else {
         hints(
             buf,
