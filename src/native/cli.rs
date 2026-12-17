@@ -29,8 +29,16 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
 
+    #[command(flatten)]
+    pub folder: Folder,
+}
+
+/// `--out`, only on the commands that use the music folder, so that help
+/// does not list it where it changes nothing.
+#[derive(clap::Args, Default)]
+pub struct Folder {
     /// Music folder (default: the one in settings, or your Music folder)
-    #[arg(long, global = true, value_name = "FOLDER")]
+    #[arg(long = "out", value_name = "FOLDER")]
     pub out: Option<PathBuf>,
 }
 
@@ -52,6 +60,8 @@ pub enum Commands {
         /// Keep until here, for example 2:00
         #[arg(long)]
         end: Option<String>,
+        #[command(flatten)]
+        folder: Folder,
     },
     /// Save part of a song as a new song; the original stays as it is
     Cut {
@@ -69,6 +79,8 @@ pub enum Commands {
         /// Convert the audio when the file cannot be cut without it
         #[arg(long)]
         convert: bool,
+        #[command(flatten)]
+        folder: Folder,
     },
     /// Play songs, or the whole folder, without the interface
     Play {
@@ -86,6 +98,8 @@ pub enum Commands {
         /// Carry on from the interface, with what it left in this file
         #[arg(long, hide = true, value_name = "FILE")]
         handover: Option<PathBuf>,
+        #[command(flatten)]
+        folder: Folder,
     },
     /// Pause the background player
     Pause,
@@ -100,7 +114,10 @@ pub enum Commands {
     /// Stop the background player
     Stop,
     /// List the songs in the music folder
-    List,
+    List {
+        #[command(flatten)]
+        folder: Folder,
+    },
     /// Show a video's title and length without downloading
     Info {
         /// YouTube link
@@ -110,9 +127,14 @@ pub enum Commands {
     Rm {
         /// File name of the song
         name: String,
+        #[command(flatten)]
+        folder: Folder,
     },
     /// Check the helper programs, the sound and the folders
-    Doctor,
+    Doctor {
+        #[command(flatten)]
+        folder: Folder,
+    },
     /// Print shell completions for bash, zsh, fish, elvish or powershell
     Completions {
         /// bash, zsh, fish, elvish or powershell
@@ -127,6 +149,24 @@ pub enum Commands {
         #[arg(hide = true)]
         version: Option<String>,
     },
+}
+
+impl Cli {
+    /// The music folder given with `--out`, before the command or after it.
+    fn music_folder(&self) -> Option<PathBuf> {
+        let after = match &self.command {
+            Some(
+                Commands::Add { folder, .. }
+                | Commands::Cut { folder, .. }
+                | Commands::Play { folder, .. }
+                | Commands::List { folder }
+                | Commands::Rm { folder, .. }
+                | Commands::Doctor { folder },
+            ) => folder.out.clone(),
+            _ => None,
+        };
+        after.or_else(|| self.folder.out.clone())
+    }
 }
 
 pub fn main() -> ExitCode {
@@ -154,7 +194,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         _ => {}
     }
-    let settings = store::load_settings(cli.out.clone());
+    let settings = store::load_settings(cli.music_folder());
     match cli.command {
         Some(Commands::Completions { .. } | Commands::Man) => {}
         None => {
@@ -171,6 +211,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             artist,
             start,
             end,
+            ..
         }) => return add(&settings, url, name, artist, start, end),
         Some(Commands::Play {
             files,
@@ -178,6 +219,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             start,
             background,
             handover,
+            ..
         }) => {
             let addr = control::Address::for_user();
             if handover.is_none() {
@@ -234,8 +276,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
-        Some(Commands::Doctor) => return Ok(doctor::run(&settings)),
-        Some(Commands::List) => {
+        Some(Commands::Doctor { .. }) => return Ok(doctor::run(&settings)),
+        Some(Commands::List { .. }) => {
             let songs = library::list(&settings.library_dir)
                 .with_context(|| format!("could not read {}", settings.library_label))?;
             if songs.is_empty() {
@@ -251,6 +293,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             end,
             name,
             convert,
+            ..
         }) => return cut(&settings, &file, &start, end.as_deref(), name, convert),
         Some(Commands::Info { url }) => {
             let tools = helpers()?;
@@ -264,7 +307,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("Length: {}", text::time(d));
             }
         }
-        Some(Commands::Rm { name }) => {
+        Some(Commands::Rm { name, .. }) => {
             let path = library::find(&settings.library_dir, &name).map_err(|e| anyhow!(e))?;
             library::delete(&path).map_err(|e| anyhow!(e))?;
             println!("Deleted {name}.");
@@ -806,5 +849,29 @@ mod tests {
             }
         }
         assert!(checked >= 8, "only {checked} commands found");
+    }
+
+    /// `--out` works before or after the commands that use the music
+    /// folder, and the others neither take it nor list it.
+    #[test]
+    fn out_only_where_it_is_used() {
+        let folder = |args: &[&str]| Cli::try_parse_from(args).unwrap().music_folder();
+        let x = Some(PathBuf::from("x"));
+        assert_eq!(folder(&["ytcut", "--out", "x", "list"]), x);
+        assert_eq!(folder(&["ytcut", "list", "--out", "x"]), x);
+        assert_eq!(folder(&["ytcut", "add", "u", "--out", "x"]), x);
+        assert_eq!(folder(&["ytcut", "--out", "x"]), x);
+        for c in ["stop", "pause", "next", "status"] {
+            assert!(
+                Cli::try_parse_from(["ytcut", c, "--out", "x"]).is_err(),
+                "{c}"
+            );
+            let help = Cli::command()
+                .find_subcommand_mut(c)
+                .unwrap()
+                .render_help()
+                .to_string();
+            assert!(!help.contains("--out"), "{c} lists --out");
+        }
     }
 }
