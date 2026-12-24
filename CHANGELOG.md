@@ -4,6 +4,12 @@ All notable changes to ytcut are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ytcut uses
 [semantic versioning](https://semver.org/).
 
+## [0.6.0] - unreleased
+
+### Added
+
+- Installed with Nix on Linux, ytcut has an entry in the app menu.
+
 ## [0.5.2] - 2026-12-17
 
 ### Fixed

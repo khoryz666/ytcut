@@ -41,6 +41,10 @@ rustPlatform.buildRustPackage {
       $out/bin/ytcut man > ytcut.1
       installManPage ytcut.1
     ''
+    + lib.optionalString stdenv.hostPlatform.isLinux ''
+      install -Dm444 assets/ytcut.desktop -t $out/share/applications
+      install -Dm444 assets/logo/ytcut-icon.svg $out/share/icons/hicolor/scalable/apps/ytcut.svg
+    ''
     # nixpkgs' yt-dlp already runs with ffmpeg-headless and deno, so these
     # are the same store paths and add nothing to the closure. ytcut needs
     # them on its own PATH too: it cuts songs with ffmpeg itself and would

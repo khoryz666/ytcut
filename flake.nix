@@ -28,6 +28,9 @@
           ./README.md
           # The interface tests compare each screen with its design.
           ./tests/design
+          # The app menu entry and its icon.
+          ./assets/ytcut.desktop
+          ./assets/logo/ytcut-icon.svg
         ];
       };
       ytcut = pkgs: pkgs.callPackage ./nix/package.nix { inherit src version; };

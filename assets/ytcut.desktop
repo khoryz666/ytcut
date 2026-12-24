@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ytcut
+GenericName=Music Player
+Comment=Play your music and add songs from YouTube
+Exec=ytcut
+Icon=ytcut
+Terminal=true
+Categories=AudioVideo;Audio;Player;ConsoleOnly;
+Keywords=music;youtube;song;cut;
