@@ -535,6 +535,20 @@ pub fn update_yt_dlp(tools: &Tools, force: bool) -> bool {
     ok
 }
 
+/// Write a script that a test then runs. Another process writes it: a write
+/// handle of our own could be inherited by a parallel test's fork, and running
+/// the script would then fail with "text file busy".
+#[cfg(all(test, unix))]
+pub fn write_script(path: &Path, text: &str) {
+    let done = Command::new("sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod +x "$1""#, "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,8 +645,7 @@ mod tests {
 
         fn program(path: &Path, output: &str, works: bool) {
             let code = if works { 0 } else { 1 };
-            fs::write(path, format!("#!/bin/sh\necho '{output}'\nexit {code}\n")).unwrap();
-            make_executable(path).unwrap();
+            write_script(path, &format!("#!/bin/sh\necho '{output}'\nexit {code}\n"));
         }
 
         #[test]
@@ -671,12 +684,10 @@ mod tests {
             let (root, bin, own) = setup("update");
             let log = root.join("log");
             for p in [bin.join("yt-dlp"), own.join("yt-dlp")] {
-                fs::write(
+                write_script(
                     &p,
-                    format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", log.display()),
-                )
-                .unwrap();
-                make_executable(&p).unwrap();
+                    &format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", log.display()),
+                );
             }
             let tools = |yt_dlp: PathBuf, own_yt_dlp| Tools {
                 yt_dlp,
