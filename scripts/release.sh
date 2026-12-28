@@ -37,6 +37,8 @@ if [[ "$version" != "$current" ]]; then
     sed -i.bak "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml && rm -f Cargo.toml.bak
 fi
 cargo check --quiet
+# The website builds the demo with --locked, so its lockfile must follow too.
+(cd demo && cargo update --quiet -p ytcut)
 today="$(date -u +%Y-%m-%d)"
 sed -i.bak "s/^## \[$version\] - unreleased$/## [$version] - $today/" CHANGELOG.md && rm -f CHANGELOG.md.bak
 scripts/check-release.sh "$tag"
@@ -46,7 +48,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo publish --dry-run --locked --allow-dirty
 
-git add Cargo.toml Cargo.lock CHANGELOG.md
+git add Cargo.toml Cargo.lock demo/Cargo.lock CHANGELOG.md
 git commit --quiet -m "Release $version"
 git tag -a "$tag" -m "ytcut $version"
 
