@@ -10,6 +10,10 @@ All notable changes to ytcut are listed here. The format follows
 
 - Installed with Nix on Linux, ytcut has an entry in the app menu.
 
+### Fixed
+
+- Adding a song works again. Every download was thrown away at the end with "The download did not finish", because ytcut misread the line in which yt-dlp says where it saved the song.
+
 ## [0.5.2] - 2026-12-17
 
 ### Fixed

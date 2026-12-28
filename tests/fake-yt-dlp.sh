@@ -1,6 +1,7 @@
 #!/bin/sh
 # A stand-in for yt-dlp in tests. What it does comes from the video id at
-# the end of the link. FAKE_DIR holds the test's files.
+# the end of the link. FAKE_DIR holds the test's files. Like yt-dlp, it
+# prints templates without their "after_move:" part.
 for a; do
     # An update only leaves a mark, so tests can count them.
     [ "$a" = "-U" ] && { echo updated >> "$FAKE_DIR/updates"; exit 0; }
@@ -17,7 +18,7 @@ here=$(dirname "$0")
 song() {
     cp "$here/fixtures/tone.m4a" "$dir/song.m4a"
     cp "$here/fixtures/cover.jpg" "$dir/song.jpg"
-    echo "after_move:SAVED $dir/song.m4a"
+    echo "SAVED $dir/song.m4a"
 }
 fail() {
     echo "WARNING: something first" >&2
@@ -26,21 +27,21 @@ fail() {
 }
 case $id in
 okay*)
-    echo "before_dl:TITLE Résumé — 東京"
-    for p in "  0.0%" " 50.0%" "100.0%"; do echo "download:PROGRESS $p"; done
+    echo "TITLE Résumé — 東京"
+    for p in "  0.0%" " 50.0%" "100.0%"; do echo "PROGRESS $p"; done
     song
     ;;
 slow*)
-    echo "before_dl:TITLE Slow Song"
+    echo "TITLE Slow Song"
     for p in 10 30 50 70 90; do
-        echo "download:PROGRESS $p.0%"
+        echo "PROGRESS $p.0%"
         sleep 0.1
     done
     song
     ;;
 hang*)
-    echo "before_dl:TITLE Long Song"
-    echo "download:PROGRESS 1.0%"
+    echo "TITLE Long Song"
+    echo "PROGRESS 1.0%"
     # A child of its own, as ffmpeg would be.
     sleep 30 &
     echo $! > "$FAKE_DIR/child"
@@ -52,7 +53,7 @@ flaky*)
     n=$((n + 1))
     echo $n > "$FAKE_DIR/tries"
     [ $n -lt 3 ] && fail "Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>"
-    echo "before_dl:TITLE Third Time"
+    echo "TITLE Third Time"
     song
     ;;
 private*) fail "Private video. Sign in if you've been granted access to this video" ;;
@@ -66,7 +67,7 @@ oldver*) fail "Requested format is not available. Use --list-formats for a list 
 stale*)
     # Out of date until updated once.
     [ -f "$FAKE_DIR/updates" ] || fail "Requested format is not available. Use --list-formats for a list of available formats"
-    echo "before_dl:TITLE Fresh Again"
+    echo "TITLE Fresh Again"
     song
     ;;
 strange*) fail "Something unexpected happened" ;;

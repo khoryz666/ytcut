@@ -512,15 +512,16 @@ fn download_once(
     });
     let mut saved = None;
     let mut title = String::new();
+    // yt-dlp prints the templates above without their "download:" or "after_move:" part.
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let line = line.trim();
-        if let Some(p) = line.strip_prefix("download:PROGRESS ") {
+        if let Some(p) = line.strip_prefix("PROGRESS ") {
             if let Some(v) = finite(p.trim().trim_end_matches('%')) {
                 progress(v / 100.0);
             }
-        } else if let Some(p) = line.strip_prefix("after_move:SAVED ") {
+        } else if let Some(p) = line.strip_prefix("SAVED ") {
             saved = Some(PathBuf::from(p));
-        } else if let Some(t) = line.strip_prefix("before_dl:TITLE ") {
+        } else if let Some(t) = line.strip_prefix("TITLE ") {
             title = t.to_string();
         }
     }
