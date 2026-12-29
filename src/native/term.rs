@@ -121,12 +121,6 @@ fn setup() -> io::Result<Terminal<CrosstermBackend<Stdout>>> {
     Terminal::new(CrosstermBackend::new(stdout()))
 }
 
-/// Terminals that cannot show 24-bit colour get the nearest of 256.
-fn truecolor() -> bool {
-    std::env::var("COLORTERM").is_ok_and(|v| v.contains("truecolor") || v.contains("24bit"))
-        || std::env::var("TERM_PROGRAM").is_ok_and(|v| v == "iTerm.app" || v == "WezTerm")
-}
-
 pub fn seed() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -173,7 +167,6 @@ pub fn run(settings: Settings) -> Result<()> {
         });
     }
     events(tx);
-    let deep = truecolor();
     let started = Instant::now();
     let mut last_tick = Instant::now();
     let mut exit = outside.run(app.start());
@@ -181,11 +174,8 @@ pub fn run(settings: Settings) -> Result<()> {
         if app.dirty {
             terminal.draw(|f| {
                 ui::render(&app, f);
-                if !deep {
-                    for cell in f.buffer_mut().content.iter_mut() {
-                        cell.fg = ui::theme::to_256(cell.fg);
-                        cell.bg = ui::theme::to_256(cell.bg);
-                    }
+                for cell in f.buffer_mut().content.iter_mut() {
+                    ui::theme::to_terminal(cell);
                 }
             })?;
             app.dirty = false;

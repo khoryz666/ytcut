@@ -1,7 +1,8 @@
-//! The ten colours, each with one job. The website uses the same values in
-//! site/style.css.
+//! The ten colours, each with one job. The website shows these values, as in
+//! site/style.css; a terminal shows its own colours in their place.
 
-use ratatui::style::Color;
+use ratatui::buffer::Cell;
+use ratatui::style::{Color, Modifier};
 
 pub const BG: Color = Color::Rgb(35, 26, 23);
 pub const SHEET: Color = Color::Rgb(47, 36, 31);
@@ -14,37 +15,27 @@ pub const ACCENT: Color = Color::Rgb(143, 184, 222);
 pub const HEAD: Color = Color::Rgb(147, 196, 125);
 pub const TAIL: Color = Color::Rgb(240, 138, 117);
 
-/// The nearest colour in the 256-colour palette, for terminals without
-/// true colour.
-pub fn to_256(c: Color) -> Color {
-    let Color::Rgb(r, g, b) = c else {
-        return c;
+/// Draw a cell in the terminal's own colours, so that it is readable on any
+/// theme, light or dark. Backgrounds become the terminal's own or reverse
+/// video, and only shapes are faint: no palette colour is readable everywhere
+/// as a background, and neither grey nor faint text is on every theme.
+pub fn to_terminal(cell: &mut Cell) {
+    let (fg, modifier) = match (cell.fg, cell.bg) {
+        // The text cursor.
+        (_, ACCENT) => (Color::Blue, Modifier::REVERSED),
+        // The playing song's marker stands out of the band.
+        (ACCENT, SELECT) if cell.symbol() == "▍" => (Color::Blue, Modifier::empty()),
+        // One even band, whatever the colours of the text on it.
+        (_, SELECT) => (Color::Reset, Modifier::REVERSED),
+        (ACCENT, _) => (Color::Blue, Modifier::empty()),
+        (HEAD, _) => (Color::Green, Modifier::empty()),
+        (TAIL, _) => (Color::Red, Modifier::empty()),
+        (WAVE | DIM, _) => (Color::Reset, Modifier::DIM),
+        _ => (Color::Reset, Modifier::empty()),
     };
-    let level = |v: u8| -> (u8, u8) {
-        const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-        let i = STEPS
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, &s)| (s as i32 - v as i32).abs())
-            .map_or(0, |(i, _)| i);
-        (i as u8, STEPS[i])
-    };
-    let (ri, rv) = level(r);
-    let (gi, gv) = level(g);
-    let (bi, bv) = level(b);
-    let cube = 16 + 36 * ri + 6 * gi + bi;
-    let dist = |x: u8, y: u8, z: u8| {
-        let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
-        d(x, r) + d(y, g) + d(z, b)
-    };
-    let avg = (r as u32 + g as u32 + b as u32) / 3;
-    let gi = (((avg as i32 - 8).max(0) / 10).min(23)) as u8;
-    let gray = 8 + 10 * gi;
-    if dist(gray, gray, gray) < dist(rv, gv, bv) {
-        Color::Indexed(232 + gi)
-    } else {
-        Color::Indexed(cube)
-    }
+    cell.fg = fg;
+    cell.bg = Color::Reset;
+    cell.modifier.insert(modifier);
 }
 
 #[cfg(test)]
@@ -82,9 +73,37 @@ mod tests {
     }
 
     #[test]
-    fn colours_map_to_256() {
-        assert_eq!(to_256(Color::Rgb(0, 0, 0)), Color::Indexed(16));
-        assert_eq!(to_256(Color::Rgb(255, 255, 255)), Color::Indexed(231));
-        assert!(matches!(to_256(BG), Color::Indexed(232..=255)));
+    fn terminals_use_their_own_colours() {
+        let shown = |fg, bg| {
+            let mut c = Cell::default();
+            c.set_fg(fg).set_bg(bg);
+            to_terminal(&mut c);
+            (c.fg, c.bg, c.modifier)
+        };
+        let none = Modifier::empty();
+        for bg in [BG, SHEET] {
+            for text in [TEXT, MUTED] {
+                assert_eq!(shown(text, bg), (Color::Reset, Color::Reset, none));
+            }
+            assert_eq!(shown(ACCENT, bg), (Color::Blue, Color::Reset, none));
+            for shape in [WAVE, DIM] {
+                let faint = (Color::Reset, Color::Reset, Modifier::DIM);
+                assert_eq!(shown(shape, bg), faint);
+            }
+        }
+        // The selected row is one even band, and the cursor shows on it.
+        for fg in [TEXT, MUTED, ACCENT] {
+            let band = (Color::Reset, Color::Reset, Modifier::REVERSED);
+            assert_eq!(shown(fg, SELECT), band);
+        }
+        let mut marker = Cell::new("▍");
+        marker.set_fg(ACCENT).set_bg(SELECT);
+        to_terminal(&mut marker);
+        assert_eq!((marker.fg, marker.modifier), (Color::Blue, none));
+        let cursor = (Color::Blue, Color::Reset, Modifier::REVERSED);
+        assert_eq!(shown(BG, ACCENT), cursor);
+        // NO_COLOR has already taken the colours away.
+        let plain = (Color::Reset, Color::Reset, none);
+        assert_eq!(shown(Color::Reset, Color::Reset), plain);
     }
 }

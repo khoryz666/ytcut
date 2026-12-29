@@ -4,6 +4,12 @@ All notable changes to ytcut are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ytcut uses
 [semantic versioning](https://semver.org/).
 
+## [0.6.1] - unreleased
+
+### Fixed
+
+- ytcut uses your terminal's own colours, so it is readable on any theme, light or dark, and follows it when it changes. Before, it painted its own brown over every terminal.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
@@ -142,6 +148,8 @@ All notable changes to ytcut are listed here. The format follows
 
 First release: download the audio of a YouTube video, keep the part you want, and play your songs.
 
+[0.6.1]: https://github.com/khoryz666/ytcut/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/khoryz666/ytcut/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/khoryz666/ytcut/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/khoryz666/ytcut/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/khoryz666/ytcut/compare/v0.4.4...v0.5.0
