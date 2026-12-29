@@ -7,7 +7,7 @@
 <meta name="description" content="Play your music folder from the keyboard. Add audio from YouTube and keep only the part you want. Try the real interface in your browser.">
 <meta name="theme-color" content="#8fb8de">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ytcut, a terminal music player that cuts songs">
+<meta property="og:title" content="Keep the part you like">
 <meta property="og:description" content="Play your music folder from the keyboard. Add audio from YouTube and keep only the part you want.">
 <meta property="og:url" content="https://khoryz666.github.io/ytcut/">
 <meta property="og:image" content="https://khoryz666.github.io/ytcut/preview.png">
@@ -25,77 +25,74 @@
 <link data-trunk rel="rust" href="../demo/Cargo.toml" data-bin="ytcut-demo" data-wasm-opt="z" data-type="main">
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1><img src="logo.svg" alt="ytcut" width="179" height="56"></h1>
-    <p class="lead">A music player for the terminal that plays your music folder from the keyboard, adds songs from YouTube and keeps only the part you want.</p>
-  </header>
-
-  <main>
-    <section class="demo" aria-labelledby="demo-title">
-      <h2 class="sr" id="demo-title">Try it</h2>
-      <div class="try">
-        <button class="main" id="try" type="button">Try it</button>
-        <p class="keys-only">Then press <kbd>x</kbd> to play something, <kbd>?</kbd> for all keys.</p>
-      </div>
-      <div class="player">
-        <div id="screen" tabindex="0" role="application" aria-roledescription="music player" aria-label="ytcut, running in this page. Keyboard controlled: x plays a random song, question mark lists the keys, Esc gives the keyboard back to the page.">
+<header class="wrap">
+  <a class="name" href="./"><img src="logo.svg" alt="ytcut" width="121" height="38"></a>
+  <a href="#pocket">Pocket</a>
+  <a href="https://github.com/khoryz666/ytcut">GitHub</a>
+</header>
+<main>
+  <section class="wrap demo">
+    <h1>Keep the part you like</h1>
+    <div class="try">
+      <button class="main" id="try" type="button">Try it</button>
+      <p>A music player for your terminal.</p>
+    </div>
+    <div class="player">
+      <div id="screen" tabindex="0" role="application" aria-roledescription="music player" aria-label="ytcut, running in this page. Keyboard controlled: x plays a random song, question mark lists the keys, Esc gives the keyboard back to the page.">
 <pre class="picture" aria-hidden="true">{{picture}}</pre>
-        </div>
       </div>
-      <div class="buttons" aria-label="Player buttons">
-        <button type="button" data-key="x">Random</button>
-        <button type="button" data-key=" ">Play/pause</button>
-        <button type="button" data-key="n">Next</button>
-        <button type="button" data-key="/">Search</button>
-        <button type="button" data-key="a">Add</button>
+    </div>
+    <div class="buttons" aria-label="Player buttons">
+      <button type="button" data-key=" ">Play</button>
+      <button type="button" data-key="n">Next</button>
+      <button type="button" data-key="c">Cut</button>
+    </div>
+    <input id="type" class="sr" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type into the player">
+    <p class="sr" id="demo-live" aria-live="polite"></p>
+    <p class="note" id="demo-note" tabindex="-1" aria-live="polite">Demo songs. Nothing is downloaded.</p>
+  </section>
+
+  <section class="wrap">
+    <h2>Cut easily</h2>
+    <div class="cut"><svg viewBox="0 0 1000 160" preserveAspectRatio="none" role="img" aria-label="A song with the middle part selected" class="wave"><rect x="1.5" y="70.0" width="5.3" height="20.0" fill="#6b5a50"/><rect x="9.8" y="56.6" width="5.3" height="46.8" fill="#6b5a50"/><rect x="18.2" y="47.2" width="5.3" height="65.7" fill="#6b5a50"/><rect x="26.5" y="42.5" width="5.3" height="74.9" fill="#6b5a50"/><rect x="34.8" y="42.8" width="5.3" height="74.4" fill="#6b5a50"/><rect x="43.2" y="47.1" width="5.3" height="65.8" fill="#6b5a50"/><rect x="51.5" y="54.0" width="5.3" height="52.1" fill="#6b5a50"/><rect x="59.8" y="61.4" width="5.3" height="37.1" fill="#6b5a50"/><rect x="68.2" y="67.6" width="5.3" height="24.8" fill="#6b5a50"/><rect x="76.5" y="69.1" width="5.3" height="21.8" fill="#6b5a50"/><rect x="84.8" y="69.6" width="5.3" height="20.8" fill="#6b5a50"/><rect x="93.2" y="65.9" width="5.3" height="28.3" fill="#6b5a50"/><rect x="101.5" y="58.1" width="5.3" height="43.8" fill="#6b5a50"/><rect x="109.8" y="48.5" width="5.3" height="63.0" fill="#6b5a50"/><rect x="118.2" y="39.0" width="5.3" height="82.0" fill="#6b5a50"/><rect x="126.5" y="31.6" width="5.3" height="96.7" fill="#6b5a50"/><rect x="134.8" y="28.2" width="5.3" height="103.5" fill="#6b5a50"/><rect x="143.2" y="30.0" width="5.3" height="100.1" fill="#6b5a50"/><rect x="151.5" y="37.2" width="5.3" height="85.6" fill="#6b5a50"/><rect x="159.8" y="49.5" width="5.3" height="61.0" fill="#6b5a50"/><rect x="168.2" y="65.4" width="5.3" height="29.3" fill="#6b5a50"/><rect x="176.5" y="57.1" width="5.3" height="45.7" fill="#6b5a50"/><rect x="184.8" y="40.4" width="5.3" height="79.2" fill="#6b5a50"/><rect x="193.2" y="26.6" width="5.3" height="106.8" fill="#6b5a50"/><rect x="201.5" y="17.7" width="5.3" height="124.7" fill="#6b5a50"/><rect x="209.8" y="14.6" width="5.3" height="130.8" fill="#6b5a50"/><rect x="218.2" y="17.6" width="5.3" height="124.7" fill="#6b5a50"/><rect x="226.5" y="26.0" width="5.3" height="108.1" fill="#6b5a50"/><rect x="234.8" y="38.1" width="5.3" height="83.9" fill="#6b5a50"/><rect x="243.2" y="51.9" width="5.3" height="56.2" fill="#6b5a50"/><rect x="251.5" y="65.2" width="5.3" height="29.5" fill="#6b5a50"/><rect x="259.8" y="63.9" width="5.3" height="32.2" fill="#6b5a50"/><rect x="268.2" y="56.9" width="5.3" height="46.3" fill="#6b5a50"/><rect x="276.5" y="54.4" width="5.3" height="51.3" fill="#6b5a50"/><rect x="284.8" y="56.1" width="5.3" height="47.8" fill="#6b5a50"/><rect x="293.2" y="61.0" width="5.3" height="38.0" fill="#6b5a50"/><rect x="301.5" y="67.5" width="5.3" height="25.1" fill="#6b5a50"/><rect x="309.8" y="66.5" width="5.3" height="27.1" fill="#6b5a50"/><rect x="318.2" y="62.6" width="5.3" height="34.8" fill="#6b5a50"/><rect x="326.5" y="62.3" width="5.3" height="35.4" fill="#6b5a50"/><rect x="334.8" y="66.2" width="5.3" height="27.6" fill="#efe6da"/><rect x="343.2" y="65.9" width="5.3" height="28.3" fill="#efe6da"/><rect x="351.5" y="55.0" width="5.3" height="50.1" fill="#efe6da"/><rect x="359.8" y="42.8" width="5.3" height="74.5" fill="#efe6da"/><rect x="368.2" y="31.4" width="5.3" height="97.2" fill="#efe6da"/><rect x="376.5" y="22.9" width="5.3" height="114.2" fill="#efe6da"/><rect x="384.8" y="19.1" width="5.3" height="121.8" fill="#efe6da"/><rect x="393.2" y="21.0" width="5.3" height="118.1" fill="#efe6da"/><rect x="401.5" y="28.7" width="5.3" height="102.6" fill="#efe6da"/><rect x="409.8" y="41.6" width="5.3" height="76.8" fill="#efe6da"/><rect x="418.2" y="58.0" width="5.3" height="43.9" fill="#efe6da"/><rect x="426.5" y="64.1" width="5.3" height="31.8" fill="#efe6da"/><rect x="434.8" y="47.2" width="5.3" height="65.6" fill="#efe6da"/><rect x="443.2" y="33.4" width="5.3" height="93.1" fill="#efe6da"/><rect x="451.5" y="24.5" width="5.3" height="111.0" fill="#efe6da"/><rect x="459.8" y="21.3" width="5.3" height="117.4" fill="#efe6da"/><rect x="468.2" y="23.8" width="5.3" height="112.4" fill="#efe6da"/><rect x="476.5" y="31.1" width="5.3" height="97.9" fill="#efe6da"/><rect x="484.8" y="41.5" width="5.3" height="77.1" fill="#efe6da"/><rect x="493.2" y="52.9" width="5.3" height="54.1" fill="#efe6da"/><rect x="501.5" y="63.5" width="5.3" height="33.1" fill="#efe6da"/><rect x="509.8" y="68.8" width="5.3" height="22.5" fill="#efe6da"/><rect x="518.2" y="64.8" width="5.3" height="30.3" fill="#efe6da"/><rect x="526.5" y="65.1" width="5.3" height="29.8" fill="#efe6da"/><rect x="534.8" y="68.9" width="5.3" height="22.1" fill="#efe6da"/><rect x="543.2" y="64.9" width="5.3" height="30.2" fill="#efe6da"/><rect x="551.5" y="58.3" width="5.3" height="43.5" fill="#efe6da"/><rect x="559.8" y="53.0" width="5.3" height="54.0" fill="#efe6da"/><rect x="568.2" y="50.9" width="5.3" height="58.2" fill="#efe6da"/><rect x="576.5" y="53.0" width="5.3" height="53.9" fill="#efe6da"/><rect x="584.8" y="59.8" width="5.3" height="40.3" fill="#efe6da"/><rect x="593.2" y="69.2" width="5.3" height="21.5" fill="#efe6da"/><rect x="601.5" y="55.5" width="5.3" height="48.9" fill="#efe6da"/><rect x="609.8" y="41.0" width="5.3" height="78.0" fill="#efe6da"/><rect x="618.2" y="27.8" width="5.3" height="104.4" fill="#efe6da"/><rect x="626.5" y="18.1" width="5.3" height="123.7" fill="#efe6da"/><rect x="634.8" y="13.6" width="5.3" height="132.8" fill="#efe6da"/><rect x="643.2" y="15.2" width="5.3" height="129.7" fill="#efe6da"/><rect x="651.5" y="22.7" width="5.3" height="114.5" fill="#efe6da"/><rect x="659.8" y="35.4" width="5.3" height="89.2" fill="#efe6da"/><rect x="668.2" y="51.5" width="5.3" height="57.0" fill="#efe6da"/><rect x="676.5" y="68.8" width="5.3" height="22.5" fill="#efe6da"/><rect x="684.8" y="55.1" width="5.3" height="49.7" fill="#efe6da"/><rect x="693.2" y="42.3" width="5.3" height="75.5" fill="#efe6da"/><rect x="701.5" y="34.1" width="5.3" height="91.8" fill="#6b5a50"/><rect x="709.8" y="31.3" width="5.3" height="97.3" fill="#6b5a50"/><rect x="718.2" y="33.7" width="5.3" height="92.7" fill="#6b5a50"/><rect x="726.5" y="40.1" width="5.3" height="79.9" fill="#6b5a50"/><rect x="734.8" y="48.8" width="5.3" height="62.4" fill="#6b5a50"/><rect x="743.2" y="57.8" width="5.3" height="44.4" fill="#6b5a50"/><rect x="751.5" y="65.3" width="5.3" height="29.5" fill="#6b5a50"/><rect x="759.8" y="69.6" width="5.3" height="20.8" fill="#6b5a50"/><rect x="768.2" y="70.0" width="5.3" height="20.0" fill="#6b5a50"/><rect x="776.5" y="66.5" width="5.3" height="26.9" fill="#6b5a50"/><rect x="784.8" y="60.1" width="5.3" height="39.8" fill="#6b5a50"/><rect x="793.2" y="52.2" width="5.3" height="55.6" fill="#6b5a50"/><rect x="801.5" y="44.7" width="5.3" height="70.5" fill="#6b5a50"/><rect x="809.8" y="39.7" width="5.3" height="80.6" fill="#6b5a50"/><rect x="818.2" y="38.7" width="5.3" height="82.6" fill="#6b5a50"/><rect x="826.5" y="42.6" width="5.3" height="74.8" fill="#6b5a50"/><rect x="834.8" y="51.6" width="5.3" height="56.8" fill="#6b5a50"/><rect x="843.2" y="64.8" width="5.3" height="30.4" fill="#6b5a50"/><rect x="851.5" y="59.4" width="5.3" height="41.3" fill="#6b5a50"/><rect x="859.8" y="43.0" width="5.3" height="74.0" fill="#6b5a50"/><rect x="868.2" y="28.4" width="5.3" height="103.2" fill="#6b5a50"/><rect x="876.5" y="17.7" width="5.3" height="124.6" fill="#6b5a50"/><rect x="884.8" y="12.5" width="5.3" height="135.1" fill="#6b5a50"/><rect x="893.2" y="13.4" width="5.3" height="133.2" fill="#6b5a50"/><rect x="901.5" y="20.3" width="5.3" height="119.3" fill="#6b5a50"/><rect x="909.8" y="32.2" width="5.3" height="95.6" fill="#6b5a50"/><rect x="918.2" y="47.1" width="5.3" height="65.8" fill="#6b5a50"/><rect x="926.5" y="62.9" width="5.3" height="34.3" fill="#6b5a50"/><rect x="934.8" y="62.8" width="5.3" height="34.5" fill="#6b5a50"/><rect x="943.2" y="51.7" width="5.3" height="56.7" fill="#6b5a50"/><rect x="951.5" y="45.1" width="5.3" height="69.8" fill="#6b5a50"/><rect x="959.8" y="43.4" width="5.3" height="73.1" fill="#6b5a50"/><rect x="968.2" y="46.2" width="5.3" height="67.6" fill="#6b5a50"/><rect x="976.5" y="52.1" width="5.3" height="55.7" fill="#6b5a50"/><rect x="984.8" y="59.5" width="5.3" height="41.1" fill="#6b5a50"/><rect x="993.2" y="66.2" width="5.3" height="27.6" fill="#6b5a50"/><rect x="330.3" y="0" width="5" height="160" fill="#8fb8de"/><rect x="697.0" y="0" width="5" height="160" fill="#8fb8de"/></svg></div>
+    <dl class="cuts">
+      <div><dt><kbd>c</kbd></dt><dd>Cut</dd></div>
+      <div><dt><kbd>i</kbd></dt><dd>Start</dd></div>
+      <div><dt><kbd>o</kbd></dt><dd>End</dd></div>
+      <div><dt><kbd>Enter</kbd></dt><dd>Save</dd></div>
+    </dl>
+  </section>
+
+  <section class="wrap" id="install">
+    <h2>Install</h2>
+    <div class="ways" role="radiogroup" aria-label="Install with">
+      <input class="sr" type="radio" name="way" id="cargo" checked><label for="cargo">Cargo</label>
+      <input class="sr" type="radio" name="way" id="nix"><label for="nix">Nix</label>
+      <input class="sr" type="radio" name="way" id="download"><label for="download">Download</label>
+      <div class="copy cargo"><code>cargo install ytcut --locked</code><button type="button" data-copy="cargo install ytcut --locked">Copy</button></div>
+      <div class="copy nix"><code>nix profile install github:khoryz666/ytcut/v{{version}}</code><button type="button" data-copy="nix profile install github:khoryz666/ytcut/v{{version}}">Copy</button></div>
+      <div class="copy download"><span>Linux, macOS, Windows</span><a href="https://github.com/khoryz666/ytcut/releases/latest">Open</a></div>
+    </div>
+  </section>
+
+  <section class="pocket" id="pocket">
+    <div class="wrap">
+      <div>
+        <h2>Take them <br>with you.</h2>
+        <p>Pocket puts your songs on your phone.</p>
+        <a class="get" href="https://khoryz666.github.io/pocket/">Get Pocket</a>
       </div>
-      <input id="type" class="sr" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type into the player">
-      <p class="sr" id="demo-live" aria-live="polite"></p>
-      <p class="note" id="demo-note" tabindex="-1" aria-live="polite">The real ytcut interface, built for the browser. Songs and artists are invented, the music is made in the page, and nothing is downloaded. Delete and rename last until you reload.</p>
-    </section>
+      <div class="card" aria-hidden="true"><svg viewBox="0 0 200 200" class="record" aria-hidden="true"><circle cx="100" cy="100" r="96" fill="none" stroke="#501345" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/><circle cx="100" cy="100" r="82" fill="none" stroke="#501345" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/><circle cx="100" cy="100" r="68" fill="none" stroke="#501345" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/><circle cx="100" cy="100" r="55" fill="none" stroke="#501345" stroke-opacity="1" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/><circle cx="100" cy="100" r="44" fill="none" stroke="#501345" stroke-opacity="1" stroke-width="2" stroke-dasharray="7 6" stroke-linecap="round"/><circle cx="100" cy="100" r="34" fill="#501345"/><circle cx="100" cy="100" r="7" fill="#F8ED43"/></svg><b>Second Sleep</b></div>
+    </div>
+    <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true" class="mouth"><path fill="#501345" d="M0 0Q500 48 1000 0V64H0z"/><path fill="none" stroke="#F8ED43" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="9 8" vector-effect="non-scaling-stroke" d="M0 10Q500 58 1000 10M0 18Q500 66 1000 18"/></svg>
+  </section>
+</main>
 
-    <section id="install">
-      <h2>Install</h2>
-      <p>Version {{version}}. Every way installs the same program.</p>
-      <dl>
-        <dt>Cargo</dt>
-        <dd><div class="copy"><code>cargo install ytcut --locked</code><button type="button" data-copy="cargo install ytcut --locked">Copy</button></div><p class="hint">Needs Rust 1.89 or newer. On Debian and Ubuntu, first run <code>sudo apt install build-essential pkg-config libasound2-dev</code>.</p></dd>
-        <dt>Nix</dt>
-        <dd><div class="copy"><code>nix profile install github:khoryz666/ytcut/v{{version}}</code><button type="button" data-copy="nix profile install github:khoryz666/ytcut/v{{version}}">Copy</button></div><p class="hint">Brings yt-dlp, ffmpeg and deno along.</p></dd>
-        <dt>Download</dt>
-        <dd><div class="copy"><code>curl -L https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-unknown-linux-gnu.tar.gz | tar xz</code><button type="button" data-copy="curl -L https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-unknown-linux-gnu.tar.gz | tar xz">Copy</button></div>
-          <p class="hint">Other systems:
-            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-aarch64-unknown-linux-gnu.tar.gz">Linux on ARM</a>,
-            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-aarch64-apple-darwin.tar.gz">macOS on Apple silicon</a>,
-            <a href="https://github.com/khoryz666/ytcut/releases/download/v{{version}}/ytcut-x86_64-pc-windows-msvc.exe">Windows</a>.
-            The Linux downloads run on Ubuntu 22.04, Debian 12 and newer. On an Intel Mac, use Cargo.</p></dd>
-      </dl>
-    </section>
-
-    <section>
-      <h2>Keep the part you want</h2>
-      <ol class="steps">
-        <li><span>Press <kbd>c</kbd> on a song you have. It starts playing.</span></li>
-        <li><span>Listen, and press <kbd>i</kbd> where your part starts and <kbd>o</kbd> where it ends.</span></li>
-        <li><span>Press <kbd>Enter</kbd>. The part is saved as a new song; the original stays as it was.</span></li>
-      </ol>
-      <p>To keep part of a YouTube video instead, press <kbd>a</kbd>, paste the link and type a start and an end.</p>
-    </section>
-
-    <section>
-      <h2>Keys</h2>
-      <div class="keys">{{keys}}</div>
-    </section>
-  </main>
-
-  <footer>
-    <a href="https://github.com/khoryz666/ytcut">Source code</a>
-    <a href="https://github.com/khoryz666/ytcut/releases">Releases</a>
-    <a href="https://crates.io/crates/ytcut">crates.io</a>
-    <a href="https://github.com/khoryz666/ytcut/issues">Report a problem</a>
-  </footer>
-</div>
+<footer><div class="wrap">
+  <a href="https://github.com/khoryz666/ytcut">Source</a>
+  <a href="https://github.com/khoryz666/ytcut/releases">Releases</a>
+  <a href="https://github.com/khoryz666/ytcut/issues">Report a problem</a>
+</div></footer>
 <script>
 for (const b of document.querySelectorAll('[data-copy]')) {
   b.setAttribute('aria-label', 'Copy ' + b.dataset.copy);

@@ -1,6 +1,5 @@
-//! Fills in the placeholders of the built site/index.html: the version and
-//! the install commands from Cargo.toml, the key list from the program's key
-//! table, and the picture shown before the demo loads, drawn by the real
+//! Fills in the placeholders of the built site/index.html: the version from
+//! Cargo.toml, and the picture shown before the demo loads, drawn by the real
 //! interface. Trunk runs it after each build, on the page in its staging
 //! folder; it can also be given the path of a page.
 
@@ -11,11 +10,10 @@ use std::path::Path;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
-use ytcut::keys::{help, Group};
 use ytcut_demo::Core;
 
-/// The size of the picture before the demo loads, as a native snapshot.
-const PICTURE: (u16, u16) = (100, 30);
+/// The size of the picture before the demo loads: the rows of site/style.css.
+const PICTURE: (u16, u16) = (100, 24);
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -31,7 +29,6 @@ fn main() {
     let template = fs::read_to_string(&out).expect("the built index.html");
     let page = template
         .replace("{{version}}", &version)
-        .replace("{{keys}}", &keys())
         .replace("{{picture}}", &picture());
     assert!(
         !page.contains("{{"),
@@ -61,23 +58,6 @@ fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-/// The key list, in the order of the program's own key page.
-fn keys() -> String {
-    let mut out = String::new();
-    for g in [Group::Play, Group::Songs, Group::LookAround, Group::Leave] {
-        let _ = write!(out, "<div><h3>{}</h3><dl>", escape(g.title()));
-        for (keys, text) in help(g) {
-            let keys: Vec<String> = keys
-                .split_whitespace()
-                .map(|k| format!("<kbd>{}</kbd>", escape(k)))
-                .collect();
-            let _ = write!(out, "<dt>{}</dt><dd>{}</dd>", keys.join(" "), escape(text));
-        }
-        out.push_str("</dl></div>");
-    }
-    out
 }
 
 fn css(c: Color) -> Option<String> {

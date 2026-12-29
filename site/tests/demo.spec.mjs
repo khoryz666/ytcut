@@ -89,18 +89,42 @@ test('Esc gives the keyboard back to the page', async ({ page }) => {
 test('the buttons work without a keyboard', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'the buttons show on touch screens');
   await page.goto('');
-  await page.getByRole('button', { name: 'Random' }).tap();
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await play.tap();
   await shows(page, 'space pause');
-  await page.getByRole('button', { name: 'Play/pause' }).tap();
+  await play.tap();
   await shows(page, 'space play');
+});
+
+test('a phone can save a cut with its own keyboard', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'the buttons show on touch screens');
+  await page.goto('');
+  await page.getByRole('button', { name: 'Cut', exact: true }).tap();
+  await expect(page.locator('#type')).toBeFocused();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await shows(page, '13 songs');
+});
+
+test('each way to install shows its own command', async ({ page }) => {
+  await page.goto('');
+  await expect(page.locator('.copy:visible')).toHaveText(/cargo install ytcut --locked/);
+  await page.getByText('Nix', { exact: true }).click();
+  await expect(page.locator('.copy:visible')).toHaveText(/nix profile install/);
+});
+
+test('the page fits its screen and leads to Pocket', async ({ page }) => {
+  await page.goto('');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.getByRole('link', { name: 'Get Pocket' })).toHaveAttribute('href', 'https://khoryz666.github.io/pocket/');
 });
 
 test('the first screen is the native snapshot', async ({ page, isMobile }) => {
   test.skip(isMobile, 'one size is enough');
-  await page.goto('?size=100x30');
+  await page.goto('?size=80x24');
   await expect(page.locator(grid)).toBeVisible();
   const snap = await readFile(
-    new URL('../../src/ui/snapshots/ytcut__ui__tests__snapshot__demo_100x30.snap', import.meta.url),
+    new URL('../../src/ui/snapshots/ytcut__ui__tests__snapshot__demo_80x24.snap', import.meta.url),
     'utf8',
   );
   const body = snap.split('---\n').slice(2).join('---\n').trimEnd();

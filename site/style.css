@@ -1,45 +1,49 @@
 @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-700.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+/* Pocket's typeface, for its part of the page. */
+@font-face { font-family: Barlow; src: url(fonts/barlow-medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: Barlow; src: url(fonts/barlow-bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 
 /* The colours of src/ui/theme.rs: ACCENT for the page, BG for text and the player. */
 :root {
   --bg: #231a17;
   --accent: #8fb8de;
   --text: #efe6da;
-  --line: #5f8bb5;
   /* Font size and row height of the player. Rows are a little lower than
      the block characters (1.32 em), so that waveforms have no gaps. */
   --cell: 15px;
   --row: 19px;
-  --rows: 30;
+  --rows: 24;
 }
 * { box-sizing: border-box; }
-html { background: var(--accent); -webkit-text-size-adjust: 100%; }
-body { margin: 0; color: var(--bg); font: 400 16px/1.65 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
-.wrap { width: min(1240px, 100% - 48px); margin-inline: auto; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body { margin: 0; background: var(--accent); color: var(--bg); font: 400 16px/1.65 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
+.wrap { width: 100%; max-width: 1160px; margin-inline: auto; padding-inline: clamp(20px, 5vw, 64px); }
+svg { display: block; }
 a { color: inherit; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--bg); outline-offset: 3px; }
 code, kbd { font: inherit; }
 kbd { font-weight: 700; }
 
-header { padding: 28px 0 8px; }
-h1 { margin: 0; line-height: 0; }
-h1 img { height: 40px; width: auto; }
-.lead { margin: 14px 0 0; max-width: 62ch; text-wrap: pretty; }
-h2 { margin: 0 0 20px; font-size: 22px; line-height: 1.3; }
-h3 { margin: 0 0 8px; font-size: 16px; }
-section { margin-top: 72px; }
-section.demo { margin-top: 20px; }
+header { display: flex; align-items: center; gap: clamp(20px, 2.5vw, 32px); min-height: clamp(72px, 7.5vw, 96px); }
+header a, footer a { display: inline-flex; align-items: center; min-height: 44px; }
+.name { margin-right: auto; }
+.name img { width: auto; height: clamp(30px, 3vw, 38px); }
+h1, h2 { margin: 0; line-height: 1.05; letter-spacing: -.04em; }
+h1 { font-size: min(6.1vw, 72px); letter-spacing: -.05em; white-space: nowrap; }
+h2 { margin-bottom: clamp(20px, 2.2vw, 28px); font-size: clamp(30px, 3.75vw, 48px); }
+section { padding-block: clamp(36px, 4.4vw, 56px); }
+.demo { padding-top: clamp(28px, 3.75vw, 48px); }
 
-.try { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 14px; }
+.try { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; margin: clamp(24px, 2.5vw, 32px) 0; }
 .try p { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
-.main, .buttons button { min-height: 44px; padding: 0 22px; border: 0; border-radius: 4px; background: var(--bg); color: var(--text); font-weight: 700; }
+.main, .buttons button { min-height: 52px; padding: 0 26px; border: 0; border-radius: 6px; background: var(--bg); color: var(--text); font-weight: 700; }
 .main:hover, .buttons button:hover { background: #40312a; }
 
 /* The player: the program draws the rows; the page sets their size. */
-.player { background: var(--bg); border-radius: 6px; padding: 10px 12px; }
+.player { background: var(--bg); border-radius: 10px; padding: 10px 12px; }
 .player:focus-within { outline: 3px solid var(--bg); outline-offset: 4px; }
 #screen { height: calc(var(--row) * var(--rows)); overflow: hidden; color: var(--text); font-size: var(--cell); line-height: var(--row); }
 #screen:focus { outline: none; }
@@ -51,50 +55,62 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #screen_ratzilla_grid span { flex: none; }
 .picture { overflow: hidden; }
 
-.buttons { display: none; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.buttons button { flex: 1 1 30%; padding: 0 8px; }
+.buttons { display: none; gap: 8px; margin-top: 10px; }
+.buttons button { flex: 1; padding: 0 8px; }
 .note { margin: 14px 0 0; max-width: 80ch; font-size: 14px; }
 .note:focus { outline: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 input.sr { font-size: 16px; opacity: 0; }
 
-dl { margin: 0; display: grid; grid-template-columns: 9em minmax(0, 1fr); }
-dt, dd { margin: 0; padding: 14px 0; border-top: 1px solid var(--line); }
-dt { font-weight: 700; padding-right: 16px; }
-.copy { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.copy code { overflow-wrap: anywhere; }
-.copy button { flex: none; min-height: 44px; margin: -10px 0; padding: 0 4px; border: 0; background: none; text-decoration: underline; text-underline-offset: 4px; }
-.hint { margin: 6px 0 0; font-size: 14px; }
-#install > p { margin: 0 0 16px; }
+.cut { padding: clamp(16px, 2.2vw, 28px); border-radius: 10px; background: var(--bg); }
+.wave { width: 100%; height: clamp(110px, 12.5vw, 160px); }
+.cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 22px 0 0; }
+.cuts div { display: flex; align-items: center; gap: 12px; }
+.cuts dd { margin: 0; }
+.cuts kbd { display: inline-grid; place-items: center; min-width: 44px; height: 44px; padding: 0 12px; border: 2px solid; border-radius: 6px; }
 
-.steps + p { margin: 18px 0 0; max-width: 72ch; }
-.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 14px; max-width: 72ch; }
-.steps li { counter-increment: step; display: grid; grid-template-columns: 2.2em 1fr; }
-.steps li::before { content: counter(step) "."; font-weight: 700; }
+/* One way to install at a time, without a script. */
+.ways { position: relative; display: flex; flex-wrap: wrap; gap: 12px 8px; }
+.ways label { display: inline-flex; align-items: center; min-height: 48px; padding: 0 clamp(14px, 1.8vw, 22px); border: 2px solid; border-radius: 6px; font-weight: 700; cursor: pointer; }
+.ways :checked + label { background: var(--bg); border-color: var(--bg); color: var(--text); }
+.ways :focus-visible + label { outline: 3px solid var(--bg); outline-offset: 3px; }
+.copy { display: none; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 12px clamp(16px, 2vw, 24px); border-radius: 10px; background: var(--bg); color: var(--text); }
+#cargo:checked ~ .cargo, #nix:checked ~ .nix, #download:checked ~ .download { display: flex; }
+.copy code { overflow-wrap: anywhere; min-width: 0; }
+.copy button, .copy a { display: inline-flex; align-items: center; flex: none; min-height: 44px; padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 4px; }
+.copy :focus-visible { outline-color: var(--text); }
 
-.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 28px 40px; }
-.keys dl { grid-template-columns: 6em minmax(0, 1fr); }
-.keys dt, .keys dd { padding: 5px 0; border: 0; }
-.keys dt { font-weight: 400; }
+/* Pocket's own colours: the page, the card and the cloth of its Plum jeans. */
+.pocket { margin-top: clamp(36px, 4.4vw, 56px); padding-block: clamp(56px, 7vw, 88px) 56px; background: linear-gradient(#f68c50 calc(100% - 57px), #501345 0); color: #26061f; font: 500 22px/1.35 Barlow, "Arial Narrow", sans-serif; }
+.pocket .wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; align-items: end; }
+.pocket .wrap > div:first-child { padding-bottom: 104px; }
+.pocket h2 { margin: 0; font-size: clamp(48px, 6vw, 76px); line-height: .95; letter-spacing: -.02em; }
+.pocket p { margin: 16px 0 26px; }
+.get { display: inline-flex; align-items: center; min-height: 56px; padding: 0 28px; border-radius: 28px; background: #501345; color: #fff4d6; font-size: 20px; font-weight: 700; text-decoration: none; }
+.get:focus-visible { outline-color: #26061f; }
+.card { width: 100%; max-width: 300px; margin-inline: auto; padding: 26px 26px 80px; border-radius: 22px 22px 0 0; background: #f8ed43; }
+.card b { display: block; margin-top: 18px; font-size: 28px; line-height: 1; }
+.record { width: 100%; max-width: 190px; margin-inline: auto; }
+/* The mouth of the pocket lies over the card. */
+.mouth { position: relative; width: 100%; height: 64px; margin-top: -48px; }
 
-footer { margin-top: 80px; padding: 22px 0 44px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 24px; }
-footer a { padding: 10px 0; }
+footer { background: var(--bg); color: var(--text); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 0 28px; padding-block: 26px; }
+footer :focus-visible { outline-color: var(--text); }
 
 @media (max-width: 1100px) { :root { --cell: 14px; --row: 18px; } }
-@media (max-width: 900px), (pointer: coarse) {
-  .buttons { display: flex; }
-  :root { --rows: 24; }
-}
+@media (max-width: 900px), (pointer: coarse) { .buttons { display: flex; } }
 @media (max-width: 640px) {
   :root { --cell: 12.5px; --row: 16px; }
-  .wrap { width: calc(100% - 28px); }
   .player { padding: 6px; }
-  .keys-only { display: none; }
-  dl { grid-template-columns: minmax(0, 1fr); }
-  dd { border-top: 0; padding-top: 0; }
-  dt { padding-bottom: 4px; }
-  section { margin-top: 56px; }
+  .cuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .copy code { font-size: 14px; }
+  .pocket .wrap { grid-template-columns: minmax(0, 1fr); }
+  .pocket .wrap > div:first-child { padding-bottom: 0; }
+  .card { max-width: 250px; }
+  .record { max-width: 150px; }
 }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 /* The picture before the demo loads is 100 columns: make it fit. */
-.picture { line-height: 1.27; font-size: min(1em, calc((min(1240px, 100vw - 48px) - 24px) / 60.5)); }
+.picture { line-height: 1.27; font-size: min(1em, calc((min(1160px, 100vw) - 2 * clamp(20px, 5vw, 64px) - 24px) / 60.5)); }

@@ -30,8 +30,6 @@ fn with<R>(f: impl FnOnce(&mut Page) -> R) -> Option<R> {
 }
 
 const TICK_MS: i32 = 250;
-/// A link the phone's Add button fills in, as if pasted.
-const SAMPLE_LINK: &str = "https://youtu.be/sample-song";
 
 struct Page {
     core: Core,
@@ -607,8 +605,8 @@ pub fn start() {
         });
     }
 
-    // The buttons for phones press keys; search and add bring up the
-    // phone's keyboard through a hidden text box.
+    // The buttons for phones press keys; cut brings up the phone's
+    // keyboard through a hidden text box, to mark and save the part.
     if let Ok(buttons) = doc.query_selector_all("[data-key]") {
         for i in 0..buttons.length() {
             let Some(b) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
@@ -619,17 +617,8 @@ pub fn start() {
                 let key = b2.get_attribute("data-key").unwrap_or_default();
                 let Some(c) = key.chars().next() else { return };
                 let _ = with(|p| p.key(KeyPress::ch(c)));
-                match c {
-                    '/' => type_box(),
-                    'a' => {
-                        let _ = with(|p| {
-                            let now = p.now();
-                            p.core.send(Msg::Paste(SAMPLE_LINK.into()), now);
-                            p.settle();
-                        });
-                        type_box();
-                    }
-                    _ => {}
+                if c == 'c' {
+                    type_box();
                 }
             });
         }

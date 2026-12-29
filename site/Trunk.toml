@@ -7,7 +7,7 @@ filehash = true
 [watch]
 ignore = ["dist", "node_modules", "test-results", "tests"]
 
-# Fills in the version, the keys and the first picture in the built page.
+# Fills in the version and the first picture in the built page.
 [[hooks]]
 stage = "post_build"
 command = "cargo"
