@@ -307,7 +307,7 @@ pub fn look_up(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkIn
 fn look_up_once(tools: &Tools, url: &str, browser: Option<&str>) -> Result<LinkInfo, String> {
     let link = parse_link(url)?;
     let out = yt_dlp(tools, browser)
-        .args(["--dump-json", "--skip-download", url])
+        .args(["--dump-json", "--skip-download", "--", url.trim()])
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("Could not run yt-dlp: {}.", store::plain_io(&e)))?;
@@ -488,7 +488,7 @@ fn download_once(
         let b = req.end.map_or("inf".to_string(), |e| format!("{e}"));
         cmd.args(["--download-sections", &format!("*{a}-{b}")]);
     }
-    cmd.arg(req.url.trim())
+    cmd.args(["--", req.url.trim()])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     own_group(&mut cmd);
