@@ -66,9 +66,8 @@ pub fn spawn_handover(settings: &crate::app::Settings, handover: &Path) -> Resul
     spawn_detached(&exe, &args).context("could not start the background player")
 }
 
-/// Play `files` (or the whole folder) without the interface.
-pub fn spawn_play(dir: &Path, files: &[PathBuf], shuffle: bool) -> Result<()> {
-    let exe = std::env::current_exe().context("could not find this executable")?;
+/// Build CLI arguments for spawning a background `play` process.
+pub fn play_args(dir: &Path, files: &[PathBuf], shuffle: bool, start: Option<&str>) -> Vec<String> {
     let mut args = vec![
         "--out".to_string(),
         dir.display().to_string(),
@@ -78,5 +77,32 @@ pub fn spawn_play(dir: &Path, files: &[PathBuf], shuffle: bool) -> Result<()> {
     if shuffle {
         args.push("--shuffle".into());
     }
+    if let Some(start) = start {
+        args.push("--start".into());
+        args.push(start.to_string());
+    }
+    args
+}
+
+/// Play `files` (or the whole folder) without the interface.
+pub fn spawn_play(dir: &Path, files: &[PathBuf], shuffle: bool, start: Option<&str>) -> Result<()> {
+    let exe = std::env::current_exe().context("could not find this executable")?;
+    let args = play_args(dir, files, shuffle, start);
     spawn_detached(&exe, &args).context("could not start the background player")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_args_forwards_start_time_and_shuffle() {
+        let dir = Path::new("/tmp/music");
+        let files = vec![PathBuf::from("/tmp/music/a.m4a")];
+        let args = play_args(dir, &files, true, Some("1:30"));
+        assert_eq!(
+            args,
+            vec!["--out", "/tmp/music", "play", "/tmp/music/a.m4a", "--shuffle", "--start", "1:30"]
+        );
+    }
 }

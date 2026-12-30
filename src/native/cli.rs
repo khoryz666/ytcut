@@ -246,7 +246,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 .map(|f| resolve(&settings.library_dir, f))
                 .collect::<Result<Vec<_>>>()?;
             if background {
-                background::spawn_play(&settings.library_dir, &paths, shuffle)?;
+                background::spawn_play(&settings.library_dir, &paths, shuffle, start.as_deref())?;
                 println!("Playing in the background. Stop it with: ytcut stop");
                 return Ok(ExitCode::SUCCESS);
             }
