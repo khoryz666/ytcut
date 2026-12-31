@@ -102,7 +102,15 @@ mod tests {
         let args = play_args(dir, &files, true, Some("1:30"));
         assert_eq!(
             args,
-            vec!["--out", "/tmp/music", "play", "/tmp/music/a.m4a", "--shuffle", "--start", "1:30"]
+            vec![
+                "--out",
+                "/tmp/music",
+                "play",
+                "/tmp/music/a.m4a",
+                "--shuffle",
+                "--start",
+                "1:30"
+            ]
         );
     }
 }
