@@ -4,6 +4,13 @@ All notable changes to ytcut are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ytcut uses
 [semantic versioning](https://semver.org/).
 
+## [0.6.2] - unreleased
+
+### Fixed
+
+- `ytcut play --start <TIME> --background` now forwards `--start` to the background player instead of starting at the beginning.
+- Lookup URLs are trimmed before invoking `yt-dlp`, and `--` is passed before URLs as an explicit end-of-options marker.
+
 ## [0.6.1] - 2026-12-29
 
 ### Fixed
